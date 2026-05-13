@@ -84,6 +84,21 @@
             </select>
           </div>
 
+          <div>
+            <label class="mb-2 block text-sm font-semibold text-gray-700">Type de match</label>
+            <select
+              [ngModel]="selectedVisibility()"
+              (ngModelChange)="handleVisibilityChange($event)"
+              class="select-field">
+              <option value="PUBLIC">Match public</option>
+              <option value="PRIVATE" [disabled]="privateMatchDisabled()">Match privé</option>
+            </select>
+
+            <p *ngIf="privateMatchDisabled()" class="mt-2 text-sm text-amber-600">
+              Le match privé n’est pas autorisé pour une réservation le jour même.
+            </p>
+          </div>
+
           <div *ngIf="errorMessage()" class="status-error mt-2">
             {{ errorMessage() }}
           </div>

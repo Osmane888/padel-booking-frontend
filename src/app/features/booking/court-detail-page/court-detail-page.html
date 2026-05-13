@@ -143,13 +143,16 @@
               <button
                 type="button"
                 (click)="setMatchVisibility('PRIVATE')"
+                [disabled]="privateMatchDisabled()"
                 class="rounded-xl border px-4 py-3 text-sm font-semibold"
                 [class.bg-violet-600]="matchVisibility() === 'PRIVATE'"
                 [class.text-white]="matchVisibility() === 'PRIVATE'"
                 [class.border-violet-600]="matchVisibility() === 'PRIVATE'"
                 [class.bg-white]="matchVisibility() !== 'PRIVATE'"
                 [class.text-gray-700]="matchVisibility() !== 'PRIVATE'"
-                [class.hover:bg-gray-50]="matchVisibility() !== 'PRIVATE'">
+                [class.hover:bg-gray-50]="matchVisibility() !== 'PRIVATE' && !privateMatchDisabled()"
+                [class.opacity-50]="privateMatchDisabled()"
+                [class.cursor-not-allowed]="privateMatchDisabled()">
                 Match privé
               </button>
 
@@ -166,6 +169,10 @@
                 Match public
               </button>
             </div>
+
+            <p *ngIf="privateMatchDisabled()" class="mt-2 text-xs text-amber-600">
+              Le match privé n’est pas autorisé pour une réservation le jour même.
+            </p>
 
             <p class="mt-2 text-xs text-gray-600">
               {{ matchVisibility() === 'PUBLIC'

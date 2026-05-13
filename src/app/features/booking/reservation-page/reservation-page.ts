@@ -39,6 +39,8 @@ export class ReservationPage {
     return this.slotPolicyService.getSlotsForSite(site, date);
   });
 
+  privateMatchDisabled = computed(() => this.isSameDay(this.selectedDate()));
+
   // Methode constructor: initialise l etat du composant ou du service au chargement.
   constructor() {
     this.route.queryParamMap.subscribe(params => {
@@ -51,6 +53,8 @@ export class ReservationPage {
 
       const visibility = (params.get('visibility') ?? 'PRIVATE').toUpperCase();
       this.selectedVisibility.set(visibility === 'PUBLIC' ? 'PUBLIC' : 'PRIVATE');
+
+      this.enforceVisibilityRules();
     });
   }
 
@@ -81,6 +85,25 @@ export class ReservationPage {
 
     const diffMs = target.getTime() - today.getTime();
     return Math.floor(diffMs / (1000 * 60 * 60 * 24));
+  }
+
+  private isSameDay(dateIso: string): boolean {
+    if (!dateIso) return false;
+
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const target = new Date(`${dateIso}T00:00:00`);
+
+    if (Number.isNaN(target.getTime())) return false;
+
+    const targetDay = new Date(target.getFullYear(), target.getMonth(), target.getDate());
+    return targetDay.getTime() === today.getTime();
+  }
+
+  private enforceVisibilityRules(): void {
+    if (this.isSameDay(this.selectedDate()) && this.selectedVisibility() === 'PRIVATE') {
+      this.selectedVisibility.set('PUBLIC');
+    }
   }
 
   // Methode validateAccess: traite l action utilisateur avec les validations necessaires.
@@ -115,6 +138,10 @@ export class ReservationPage {
       }
     }
 
+    if (this.isSameDay(this.selectedDate()) && this.selectedVisibility() === 'PRIVATE') {
+      return 'Un match privé ne peut pas être créé le jour même.';
+    }
+
     return null;
   }
 
@@ -136,6 +163,20 @@ export class ReservationPage {
     this.errorMessage.set('');
     this.selectedDate.set(value || '');
     this.selectedTime.set('');
+    this.enforceVisibilityRules();
+  }
+
+  handleVisibilityChange(value: string) {
+    const next = String(value || '').toUpperCase() === 'PUBLIC' ? 'PUBLIC' : 'PRIVATE';
+
+    if (next === 'PRIVATE' && this.isSameDay(this.selectedDate())) {
+      this.selectedVisibility.set('PUBLIC');
+      this.errorMessage.set('Le match privé n’est pas autorisé pour une réservation le jour même.');
+      return;
+    }
+
+    this.errorMessage.set('');
+    this.selectedVisibility.set(next);
   }
 
   // Methode handleTimeChange: gere handle time change de ce bloc.

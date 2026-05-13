@@ -106,8 +106,36 @@ export class CourtDetailPage {
     }));
   });
 
+  privateMatchDisabled = computed(() => this.isSameDay(this.selectedDate()));
+
+  private isSameDay(dateIso: string): boolean {
+    if (!dateIso) return false;
+
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const target = new Date(`${dateIso}T00:00:00`);
+
+    if (Number.isNaN(target.getTime())) return false;
+
+    const targetDay = new Date(target.getFullYear(), target.getMonth(), target.getDate());
+    return targetDay.getTime() === today.getTime();
+  }
+
+  private enforceVisibilityRules(): void {
+    if (this.isSameDay(this.selectedDate()) && this.matchVisibility() === 'PRIVATE') {
+      this.matchVisibility.set('PUBLIC');
+    }
+  }
+
   // Methode setMatchVisibility: met a jour les donnees et maintient la coherence de l etat.
   setMatchVisibility(value: 'PUBLIC' | 'PRIVATE') {
+    if (value === 'PRIVATE' && this.isSameDay(this.selectedDate())) {
+      this.matchVisibility.set('PUBLIC');
+      this.errorMessage.set('Le match privé n’est pas autorisé pour une réservation le jour même.');
+      return;
+    }
+
+    this.errorMessage.set('');
     this.matchVisibility.set(value);
   }
 
@@ -132,6 +160,7 @@ export class CourtDetailPage {
     const date = value || getTodayIso();
     this.selectedDate.set(date);
     this.selectedSlot.set(null);
+    this.enforceVisibilityRules();
   }
 
   // Methode select: gere select de ce bloc.
@@ -155,6 +184,11 @@ export class CourtDetailPage {
       return;
     }
 
+    if (this.isSameDay(this.selectedDate()) && this.matchVisibility() === 'PRIVATE') {
+      this.errorMessage.set('Le match privé n’est pas autorisé pour une réservation le jour même.');
+      return;
+    }
+
     this.showConfirmModal.set(true);
   }
 
@@ -175,6 +209,12 @@ export class CourtDetailPage {
     const slot = this.selectedSlot();
     if (!slot) {
       this.errorMessage.set('Sélectionne un créneau avant de valider.');
+      return;
+    }
+
+    if (this.isSameDay(this.selectedDate()) && this.matchVisibility() === 'PRIVATE') {
+      this.showConfirmModal.set(false);
+      this.errorMessage.set('Le match privé n’est pas autorisé pour une réservation le jour même.');
       return;
     }
 
