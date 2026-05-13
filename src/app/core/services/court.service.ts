@@ -1,57 +1,77 @@
-import { Injectable } from '@angular/core';
+import { Injectable, inject, signal } from '@angular/core';
+import { HttpClient } from '@angular/common/http';
 import { CourtListModel } from '../../models/court.model';
+import { ClubService } from './club.service';
+
+type CourtApiDto = {
+  id: number;
+  name: string;
+  type?: string;
+  indoor?: boolean;
+};
 
 @Injectable({
   providedIn: 'root',
 })
 export class CourtService {
-  private readonly courtsByClubId: Record<number, CourtListModel[]> = {
-    1: [
-      { id: 1, name: 'Court 1', type: 'indoor', status: 'libre', availableTimes: true },
-      { id: 2, name: 'Court 2', type: 'outdoor', status: 'complet', availableTimes: false },
-      { id: 3, name: 'Court 3', type: 'indoor', status: 'libre', availableTimes: true },
-      { id: 4, name: 'Court 4', type: 'outdoor', status: 'libre', availableTimes: true },
-      { id: 5, name: 'Court 5', type: 'indoor', status: 'libre', availableTimes: true },
-      { id: 6, name: 'Court 6', type: 'outdoor', status: 'complet', availableTimes: false },
-      { id: 7, name: 'Court 7', type: 'indoor', status: 'libre', availableTimes: true },
-      { id: 8, name: 'Court 8', type: 'outdoor', status: 'libre', availableTimes: true },
-      { id: 9, name: 'Court 9', type: 'indoor', status: 'libre', availableTimes: true },
-      { id: 10, name: 'Court 10', type: 'outdoor', status: 'complet', availableTimes: false },
-      { id: 11, name: 'Court 11', type: 'indoor', status: 'libre', availableTimes: true },
-      { id: 12, name: 'Court 12', type: 'outdoor', status: 'libre', availableTimes: true },
-      { id: 13, name: 'Court 13', type: 'indoor', status: 'libre', availableTimes: true },
-    ],
+  private http = inject(HttpClient);
+  private clubService = inject(ClubService);
 
-    2: [
-      { id: 1, name: 'Court 1', type: 'outdoor', status: 'complet', availableTimes: false },
-      { id: 2, name: 'Court 2', type: 'indoor', status: 'libre', availableTimes: true },
-      { id: 3, name: 'Court 3', type: 'outdoor', status: 'libre', availableTimes: true },
-      { id: 4, name: 'Court 4', type: 'indoor', status: 'libre', availableTimes: true },
-      { id: 5, name: 'Court 5', type: 'outdoor', status: 'complet', availableTimes: false },
-    ],
+  private readonly apiUrl = 'http://localhost:8080/api';
+  private readonly courtsByClubId = signal<Record<number, CourtListModel[]>>({});
+  private readonly loadingClubIds = new Set<number>();
 
-    3: [
-      { id: 1, name: 'Court 1', type: 'indoor', status: 'libre', availableTimes: true },
-      { id: 2, name: 'Court 2', type: 'indoor', status: 'libre', availableTimes: true },
-      { id: 3, name: 'Court 3', type: 'outdoor', status: 'complet', availableTimes: false },
-      { id: 4, name: 'Court 4', type: 'outdoor', status: 'libre', availableTimes: true },
-      { id: 5, name: 'Court 5', type: 'indoor', status: 'libre', availableTimes: true },
-    ],
-  };
-
-  // Methode getCourtsByClubId: recupere les donnees necessaires a cette fonctionnalite.
   getCourtsByClubId(clubId: number): CourtListModel[] {
-    return this.courtsByClubId[clubId] ?? [];
+    this.ensureClubLoaded(clubId);
+    return this.courtsByClubId()[clubId] ?? [];
   }
 
-  // Methode getCourts: recupere les donnees necessaires a cette fonctionnalite.
   getCourts(): CourtListModel[] {
-    return Object.values(this.courtsByClubId).flat();
+    return Object.values(this.courtsByClubId()).flat();
   }
 
-  // Methode getCourtById: recupere les donnees necessaires a cette fonctionnalite.
   getCourtById(clubId: number, courtId: number): CourtListModel | undefined {
-    const courts = this.courtsByClubId[clubId] ?? [];
+    this.ensureClubLoaded(clubId);
+    const courts = this.courtsByClubId()[clubId] ?? [];
     return courts.find(court => court.id === courtId);
+  }
+
+  private ensureClubLoaded(clubId: number): void {
+    if (!clubId) return;
+
+    const current = this.courtsByClubId();
+    if (current[clubId]) return;
+    if (this.loadingClubIds.has(clubId)) return;
+
+    this.loadingClubIds.add(clubId);
+
+    this.http.get<CourtApiDto[]>(`${this.apiUrl}/courts/site/${clubId}`).subscribe({
+      next: (courts) => {
+        const mapped: CourtListModel[] = courts.map(court => ({
+          id: court.id,
+          name: court.name,
+          type: court.type
+            ? (String(court.type).toLowerCase().includes('out') ? 'outdoor' : 'indoor')
+            : (court.indoor ? 'indoor' : 'outdoor'),
+          status: 'libre',
+          availableTimes: true,
+        }));
+
+        this.courtsByClubId.update(state => ({
+          ...state,
+          [clubId]: mapped
+        }));
+
+        this.loadingClubIds.delete(clubId);
+      },
+      error: (error) => {
+        console.error(`Erreur chargement terrains du club ${clubId}`, error);
+        this.courtsByClubId.update(state => ({
+          ...state,
+          [clubId]: []
+        }));
+        this.loadingClubIds.delete(clubId);
+      }
+    });
   }
 }

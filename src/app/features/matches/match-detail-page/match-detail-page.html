@@ -87,7 +87,7 @@
               *ngFor="let emptySlot of getEmptySlots()"
               class="rounded-2xl border border-dashed bg-white p-4">
               <div class="text-sm font-semibold text-gray-700">Place libre</div>
-              <div class="mt-1 text-xs text-gray-500">Joueur {{ emptySlot + (match.players?.length ?? 0) }}</div>
+              <div class="mt-1 text-xs text-gray-500">Joueur {{ emptySlot + (match.players.length) }}</div>
             </div>
           </div>
         </div>

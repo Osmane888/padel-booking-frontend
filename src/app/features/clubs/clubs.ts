@@ -1,9 +1,11 @@
-import { Component, inject } from '@angular/core';
+import { Component, computed, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { Router } from '@angular/router';
-import { ClubService, Club } from '../../core/services/club.service';
+import { ClubService } from '../../core/services/club.service';
+import { Club } from '../../models/club.model';
 import { PageHeader } from '../../shared/components/page-header/page-header';
 import { EmptyState } from '../../shared/components/empty-state/empty-state';
+import { CourtService } from '../../core/services/court.service';
 
 @Component({
   selector: 'app-clubs',
@@ -12,42 +14,41 @@ import { EmptyState } from '../../shared/components/empty-state/empty-state';
   templateUrl: './clubs.html',
 })
 export class ClubsPage {
-
   private clubService = inject(ClubService);
   private router = inject(Router);
+  private courtService = inject(CourtService);
 
-  clubs: Club[] = this.clubService.getClubs();
+  getCourtCount(clubId: number): number {
+    return this.courtService.getCourtsByClubId(clubId).length;
+  }
 
-  // Methode navigateToClubCourts: gere la navigation vers l ecran approprie.
+  clubs = computed<Club[]>(() => this.clubService.getClubs());
+
   navigateToClubCourts(clubId: number) {
     this.router.navigate(['/terrain', clubId]);
   }
 
-  // Methode navigateToHome: gere la navigation vers l ecran approprie.
   navigateToHome() {
     this.router.navigate(['/home']);
   }
 
-  // Methode getClubTags: recupere les donnees necessaires a cette fonctionnalite.
   getClubTags(club: Club): string[] {
-
     const tags: string[] = [];
 
     tags.push(club.type === 'indoor' ? 'Indoor' : 'Outdoor');
 
     if (club.location === 'Waterloo') {
-      tags.push('Parking', 'Vestiaires','caféteria');
+      tags.push('Parking', 'Vestiaires', 'caféteria');
     }
 
     if (club.location === 'Uccle') {
-      tags.push('Parking','Vestiaire','Bar', 'Saunna');
+      tags.push('Parking', 'Vestiaire', 'Bar', 'Saunna');
     }
 
     if (club.location === 'Forest') {
-      tags.push('Parking','Tournois', 'Pro shop');
+      tags.push('Parking', 'Tournois', 'Pro shop');
     }
 
     return tags.slice(0, 3);
   }
-
 }

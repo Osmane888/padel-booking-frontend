@@ -16,10 +16,10 @@
 
     </div>
 
-    <div class="mt-8 grid gap-4 lg:grid-cols-3" *ngIf="clubs.length > 0; else emptyState">
+    <div class="mt-8 grid gap-4 lg:grid-cols-3" *ngIf="clubs().length > 0; else emptyState">
 
       <div
-        *ngFor="let club of clubs"
+        *ngFor="let club of clubs()"
         class="section-card-plain hover:shadow-sm">
 
         <div class="h-28 rounded-2xl bg-gradient-to-br from-emerald-100 to-sky-100"></div>
@@ -31,7 +31,7 @@
           </div>
 
           <div class="mt-1 text-sm text-gray-600">
-            {{ club.location }} • {{ club.courts.length }} terrains
+            {{ club.location }} • {{ getCourtCount(club.id) }} terrains
           </div>
 
           <div class="mt-4 flex flex-wrap gap-2">

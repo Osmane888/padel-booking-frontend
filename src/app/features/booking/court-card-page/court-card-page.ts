@@ -131,12 +131,15 @@ export class CourtCardPage {
 
   // Methode getClubImage: recupere les donnees necessaires a cette fonctionnalite.
   getClubImage(): string {
-    const images: Record<number, string> = {
-      1: '/assets/image/waterloo.png',
-      2: '/assets/image/uccle.png',
-      3: '/assets/image/forest.png',
+    const code = (this.club()?.code || '').toLowerCase();
+
+    const images: Record<string, string> = {
+      waterloo: '/assets/image/waterloo.png',
+      uccle: '/assets/image/uccle.png',
+      forest: '/assets/image/forest.png',
     };
-    return images[this.clubId()] || '/assets/image/forest.png';
+
+    return images[code] || '/assets/image/forest.png';
   }
 
   // Methode goHome: gere la navigation vers l ecran approprie.

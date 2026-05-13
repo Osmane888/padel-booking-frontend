@@ -1,10 +1,9 @@
 export interface Club {
   id: number;
+  code: string;
   name: string;
   location: string;
   type: 'indoor' | 'outdoor';
-  priceMin?: number;
-  priceMax?: number;
+  price: number;
   courts: number;
 }
-

@@ -2,7 +2,8 @@ import { Component, computed, inject, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { ClubService, Club } from '../../../../core/services/club.service';
+import { ClubService } from '../../../../core/services/club.service';
+import { Club } from '../../../../models/club.model';
 import { ReservationService } from '../../../../core/services/reservation-service';
 import { ReservationModel } from '../../../../models/reservation.model';
 import { UserService } from '../../../../core/services/user-service';
@@ -130,7 +131,7 @@ export class Content {
       name: club.name,
       city: club.location,
       type: club.type === 'indoor' ? 'Indoor' : 'Outdoor',
-      courts: club.courts.length,
+      courts: club.courts,
       price: club.price,
       slots: this.slotPolicyService.getSlotsForSite(club.name, this.selectedDate).slice(0, 3),
     }));

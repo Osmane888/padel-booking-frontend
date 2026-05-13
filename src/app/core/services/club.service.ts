@@ -1,71 +1,63 @@
-import { Injectable } from '@angular/core';
+import { Injectable, inject, signal } from '@angular/core';
+import { HttpClient } from '@angular/common/http';
+import { Club } from '../../models/club.model';
 
-export interface Court {
+type SiteApiDto = {
   id: number;
+  code: string;
   name: string;
-  type: string;
-  status: string;
-}
-
-export interface Club {
-  id: number;
-  name: string;
-  location: string;
-  type: 'indoor' | 'outdoor';
-  price: number;
-  courts: Court[];
-}
+  city: string;
+  address?: string;
+};
 
 @Injectable({
   providedIn: 'root'
 })
 export class ClubService {
-  private readonly clubs: Club[] = [
-    {
-      id: 1,
-      name: 'Court 24 Arena',
-      location: 'Waterloo',
-      type: 'indoor',
-      price: 60,
-      courts: [
-        { id: 1, name: 'Terrain 1', type: 'Double', status: 'libre' },
-        { id: 2, name: 'Terrain 2', type: 'Double', status: 'libre' },
-        { id: 3, name: 'Terrain 3', type: 'Double', status: 'occupé' }
-      ]
-    },
-    {
-      id: 2,
-      name: 'Padel Factory',
-      location: 'Uccle',
-      type: 'outdoor',
-      price: 60,
-      courts: [
-        { id: 4, name: 'Terrain 1', type: 'Double', status: 'libre' },
-        { id: 5, name: 'Terrain 2', type: 'Double', status: 'libre' },
-        { id: 6, name: 'Terrain 3', type: 'Double', status: 'occupé' }
-      ]
-    },
-    {
-      id: 3,
-      name: 'PlayZone Padely',
-      location: 'Forest',
-      type: 'indoor',
-      price: 60,
-      courts: [
-        { id: 7, name: 'Terrain 1', type: 'Double', status: 'libre' },
-        { id: 8, name: 'Terrain 2', type: 'Double', status: 'libre' },
-        { id: 9, name: 'Terrain 3', type: 'Double', status: 'occupé' }
-      ]
-    }
-  ];
+  private http = inject(HttpClient);
 
-  // Methode getClubs: recupere les donnees necessaires a cette fonctionnalite.
-  getClubs(): Club[] {
-    return this.clubs;
+  private readonly apiUrl = 'http://localhost:8080/api';
+  private readonly clubs = signal<Club[]>([]);
+  private loaded = false;
+
+  constructor() {
+    this.loadClubs();
   }
 
-  // Methode getClubById: recupere les donnees necessaires a cette fonctionnalite.
+  private loadClubs(): void {
+    if (this.loaded) return;
+    this.loaded = true;
+
+    this.http.get<SiteApiDto[]>(`${this.apiUrl}/sites`).subscribe({
+      next: (sites) => {
+        const mapped: Club[] = sites.map(site => ({
+          id: site.id,
+          code: site.code,
+          name: site.name,
+          location: site.city,
+          type: 'indoor',
+          price: 60,
+          courts: 0,
+        }));
+
+        this.clubs.set(mapped);
+      },
+      error: (error) => {
+        console.error('Erreur chargement clubs', error);
+        this.clubs.set([]);
+      }
+    });
+  }
+
+  getClubs(): Club[] {
+    return this.clubs();
+  }
+
   getClubById(id: number): Club | undefined {
-    return this.clubs.find(club => club.id === id);
+    return this.clubs().find(club => club.id === id);
+  }
+
+  getClubCodeById(id: number): string | undefined {
+    return this.getClubById(id)?.code;
   }
 }
