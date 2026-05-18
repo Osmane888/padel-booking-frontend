@@ -181,12 +181,9 @@
 
           <div *ngIf="participationInfoMessage()"
                class="rounded-2xl border p-4 text-sm"
-               [class.border-red-200]="participationInfoMessage() !== 'Tu participes déjà à ce match.' && participationInfoMessage() !== 'Tu es invité à ce match, mais ta place est encore en attente de paiement.'"
-               [class.bg-red-50]="participationInfoMessage() !== 'Tu participes déjà à ce match.' && participationInfoMessage() !== 'Tu es invité à ce match, mais ta place est encore en attente de paiement.'"
-               [class.text-red-700]="participationInfoMessage() !== 'Tu participes déjà à ce match.' && participationInfoMessage() !== 'Tu es invité à ce match, mais ta place est encore en attente de paiement.'"
-               [class.border-amber-200]="participationInfoMessage() === 'Tu es invité à ce match, mais ta place est encore en attente de paiement.'"
-               [class.bg-amber-50]="participationInfoMessage() === 'Tu es invité à ce match, mais ta place est encore en attente de paiement.'"
-               [class.text-amber-700]="participationInfoMessage() === 'Tu es invité à ce match, mais ta place est encore en attente de paiement.'"
+               [class.border-red-200]="participationInfoMessage() !== 'Tu participes déjà à ce match.'"
+               [class.bg-red-50]="participationInfoMessage() !== 'Tu participes déjà à ce match.'"
+               [class.text-red-700]="participationInfoMessage() !== 'Tu participes déjà à ce match.'"
                [class.border-emerald-200]="participationInfoMessage() === 'Tu participes déjà à ce match.'"
                [class.bg-emerald-50]="participationInfoMessage() === 'Tu participes déjà à ce match.'"
                [class.text-emerald-700]="participationInfoMessage() === 'Tu participes déjà à ce match.'">

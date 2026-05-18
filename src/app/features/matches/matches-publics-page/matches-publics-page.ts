@@ -1,9 +1,12 @@
 import { Component, computed, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { Router } from '@angular/router';
-import { ReservationService } from '../../../core/services/reservation-service';
+import { toSignal } from '@angular/core/rxjs-interop';
 import { UserService } from '../../../core/services/user-service';
-import { ReservationModel } from '../../../models/reservation.model';
+import {
+  MatchApiService,
+  PublicMatchViewModel,
+} from '../../../core/services/match-api.service';
 import {
   getRemainingPlaces,
   getMatchStartTimestamp,
@@ -21,7 +24,7 @@ type SortOption = 'SOONEST' | 'LATEST' | 'MOST_PLAYERS';
   templateUrl: './matches-publics-page.html',
 })
 export class PublicMatchesPage {
-  private reservationService = inject(ReservationService);
+  private matchApiService = inject(MatchApiService);
   private userService = inject(UserService);
   private router = inject(Router);
 
@@ -30,13 +33,15 @@ export class PublicMatchesPage {
   searchQuery = signal('');
   selectedSortOption = signal<SortOption>('SOONEST');
 
-  publicMatches = computed<ReservationModel[]>(() => {
+  backendPublicMatches = toSignal(this.matchApiService.getPublicMatches(), {
+    initialValue: [],
+  });
+
+  publicMatches = computed<PublicMatchViewModel[]>(() => {
     const query = this.searchQuery().trim().toLowerCase();
     const sort = this.selectedSortOption();
 
-    let matches = this.reservationService
-      .list()
-      .filter(match => match.status === 'CONFIRMED')
+    let matches = this.backendPublicMatches()
       .filter(match => match.visibility === 'PUBLIC')
       .filter(match => (match.players?.length ?? 0) < 4)
       .filter(match => !isMatchPast(match.date, match.time));
@@ -44,6 +49,7 @@ export class PublicMatchesPage {
     if (query) {
       matches = matches.filter(match =>
         (match.clubName || '').toLowerCase().includes(query) ||
+        (match.siteName || '').toLowerCase().includes(query) ||
         (match.courtName || '').toLowerCase().includes(query) ||
         (match.date || '').toLowerCase().includes(query) ||
         (match.time || '').toLowerCase().includes(query)
@@ -103,7 +109,7 @@ export class PublicMatchesPage {
   }
 
   // Methode isCurrentUserParticipant: verifie une condition metier et renvoie le resultat attendu.
-  isCurrentUserParticipant(match: ReservationModel): boolean {
+  isCurrentUserParticipant(match: PublicMatchViewModel): boolean {
     const user = this.currentUser();
     if (!user) return false;
 
@@ -111,18 +117,18 @@ export class PublicMatchesPage {
   }
 
   // Methode getRemainingPlaces: recupere les donnees necessaires a cette fonctionnalite.
-  getRemainingPlaces(match: ReservationModel): number {
+  getRemainingPlaces(match: PublicMatchViewModel): number {
     return getRemainingPlaces(match.players?.length ?? 0);
   }
 
   // Methode getAmountPerPlayer: recupere les donnees necessaires a cette fonctionnalite.
-  getAmountPerPlayer(match: ReservationModel): number {
+  getAmountPerPlayer(match: PublicMatchViewModel): number {
     return Number((match.total || 0).toFixed(2));
   }
 
   // Methode getMatchTotal: recupere les donnees necessaires a cette fonctionnalite.
-  getMatchTotal(match: ReservationModel): number {
-    return Number((((match.total || 0) * 4)).toFixed(2));
+  getMatchTotal(match: PublicMatchViewModel): number {
+    return Number((match.totalPrice || 0).toFixed(2));
   }
 
   // Methode formatDisplayDate: construit la valeur attendue a partir des donnees disponibles.

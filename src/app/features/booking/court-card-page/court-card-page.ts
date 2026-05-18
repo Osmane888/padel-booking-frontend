@@ -7,9 +7,12 @@ import { CourtService } from '../../../core/services/court.service';
 import { ClubService } from '../../../core/services/club.service';
 import { CourtListModel } from '../../../models/court.model';
 import { ReservationService } from '../../../core/services/reservation-service';
-import { ReservationModel } from '../../../models/reservation.model';
 import { SlotPolicyService } from '../../../core/services/slot-policy.service';
 import { getTodayIso } from '../../../core/utils/date.utils';
+import {
+  MatchApiService,
+  PublicMatchViewModel,
+} from '../../../core/services/match-api.service';
 
 @Component({
   selector: 'app-court-card-page',
@@ -22,6 +25,7 @@ export class CourtCardPage {
   private clubService = inject(ClubService);
   private reservationService = inject(ReservationService);
   private slotPolicyService = inject(SlotPolicyService);
+  private matchApiService = inject(MatchApiService);
 
   private route = inject(ActivatedRoute);
   private router = inject(Router);
@@ -48,6 +52,10 @@ export class CourtCardPage {
   listCourt = computed<CourtListModel[]>(() =>
     this.courtService.getCourtsByClubId(this.clubId())
   );
+
+  backendPublicMatches = toSignal(this.matchApiService.getPublicMatches(), {
+    initialValue: [],
+  });
 
   isClosed = computed(() => {
     const site = this.clubName();
@@ -90,15 +98,13 @@ export class CourtCardPage {
     );
   });
 
-  publicMatches = computed<ReservationModel[]>(() => {
+  publicMatches = computed<PublicMatchViewModel[]>(() => {
     const club = (this.clubName() || '').trim().toLowerCase();
     const date = (this.selectedDate() || '').trim();
 
     if (!club || club === '—' || this.isClosed()) return [];
 
-    return this.reservationService
-      .list()
-      .filter(match => match.status === 'CONFIRMED')
+    return this.backendPublicMatches()
       .filter(match => match.visibility === 'PUBLIC')
       .filter(match => (match.players?.length ?? 0) < 4)
       .filter(match => {
@@ -119,12 +125,12 @@ export class CourtCardPage {
   }
 
   // Methode goToMatch: gere la navigation vers l ecran approprie.
-  goToMatch(match: ReservationModel) {
+  goToMatch(match: PublicMatchViewModel) {
     this.router.navigate(['/match', match.id]);
   }
 
   // Methode playersLabel: gere players label de ce bloc.
-  playersLabel(match: ReservationModel): string {
+  playersLabel(match: PublicMatchViewModel): string {
     const count = match.players?.length ?? 0;
     return `${count}/4 joueurs`;
   }
