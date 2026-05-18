@@ -41,6 +41,14 @@ export interface PublicMatchViewModel {
   players: MatchPlayerView[];
 }
 
+export interface JoinPublicMatchResponse {
+  matchParticipantId: number;
+  matchId: number;
+  memberMatricule: string;
+  amount: number;
+  participantStatus: string;
+}
+
 @Injectable({
   providedIn: 'root',
 })
@@ -115,5 +123,15 @@ export class MatchApiService {
       date: datePart ?? '',
       time: timePart.slice(0, 5),
     };
+  }
+  joinPublicMatch(matchId: string | number, memberMatricule: string): Observable<JoinPublicMatchResponse | null> {
+    return this.http.post<JoinPublicMatchResponse>(`${this.apiUrl}/${matchId}/join`, {
+      memberMatricule,
+    }).pipe(
+      catchError(error => {
+        console.error(`Erreur join match ${matchId}`, error);
+        return of(null);
+      })
+    );
   }
 }

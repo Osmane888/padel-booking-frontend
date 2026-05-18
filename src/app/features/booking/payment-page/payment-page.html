@@ -115,10 +115,15 @@
             </div>
           </div>
 
+          <div *ngIf="paymentError()" class="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+            {{ paymentError() }}
+          </div>
+
           <button
             type="submit"
-            class="primary-button-lg w-full">
-            Payer maintenant
+            class="primary-button-lg w-full"
+            [disabled]="isSubmitting()">
+            {{ isSubmitting() ? 'Paiement en cours...' : 'Payer maintenant' }}
           </button>
         </form>
       </div>

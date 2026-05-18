@@ -47,7 +47,6 @@ export class PaymentSuccessPage {
     return `PADEL-${time.replace(':', '')}-${Math.floor(Math.random() * 9000 + 1000)}`;
   });
 
-  // Methode constructor: initialise l etat du composant ou du service au chargement.
   constructor() {
     this.route.queryParamMap.subscribe(params => {
       this.clubName.set(params.get('clubName') ?? '—');
@@ -83,7 +82,6 @@ export class PaymentSuccessPage {
     });
   }
 
-  // Methode processReservationOnce: gere process reservation once de ce bloc.
   private processReservationOnce() {
     if (this.hasProcessedReservation()) return;
 
@@ -95,13 +93,39 @@ export class PaymentSuccessPage {
 
     try {
       if (this.paymentMode() === 'JOIN_PUBLIC') {
-        const matchId = this.matchId().trim();
-        if (!matchId) {
+        const backendMatchId = this.matchId().trim();
+
+        if (!backendMatchId) {
           this.errorMessage.set('Match introuvable pour le paiement.');
           return;
         }
 
-        this.reservationService.joinAndMarkPaid(matchId, user.matricule);
+        const alreadyExists = this.reservationService
+          .listByUser(user.matricule)
+          .some(reservation => String((reservation as any).matchId ?? '').trim() === backendMatchId);
+
+        if (!alreadyExists) {
+          this.reservationService.add({
+            organizerMatricule: user.matricule,
+            clubName: this.clubName(),
+            courtName: this.courtName(),
+            time: this.time(),
+            date: this.date(),
+            siteName: this.siteName(),
+            total: Number(this.total()) || 0,
+            visibility: 'PUBLIC',
+            invitedMatricules: [],
+            invitedEmails: [],
+            players: [
+              {
+                matricule: user.matricule,
+                paid: true,
+              },
+            ],
+            matchId: backendMatchId,
+          } as any);
+        }
+
         this.hasProcessedReservation.set(true);
         return;
       }
@@ -139,7 +163,8 @@ export class PaymentSuccessPage {
         visibility: this.visibility(),
         invitedMatricules: this.visibility() === 'PRIVATE' ? this.invitedMatricules() : [],
         invitedEmails: this.visibility() === 'PRIVATE' ? this.invitedEmails() : [],
-      });
+        matchId: this.matchId().trim() || null,
+      } as any);
 
       if (this.outstandingDebt() > 0) {
         const reservations = this.reservationService
@@ -147,7 +172,7 @@ export class PaymentSuccessPage {
           .filter(match =>
             (match.organizerMatricule || '').trim() === (user.matricule || '').trim()
           )
-          .filter(match => (Number(match.organizerDebtAmount) || 0) > 0);
+          .filter(match => (Number((match as any).organizerDebtAmount) || 0) > 0);
 
         reservations.forEach(match => {
           this.reservationService.clearOrganizerDebtForMatch(match.id);
@@ -160,22 +185,18 @@ export class PaymentSuccessPage {
     }
   }
 
-  // Methode formatDisplayDate: construit la valeur attendue a partir des donnees disponibles.
   formatDisplayDate(date: string | undefined | null): string {
     return formatDisplayDate(date);
   }
 
-  // Methode navigateToHome: gere la navigation vers l ecran approprie.
   navigateToHome() {
     this.router.navigate(['/home']);
   }
 
-  // Methode navigateToReservations: gere la navigation vers l ecran approprie.
   navigateToReservations() {
     this.router.navigate(['/my-reservations']);
   }
 
-  // Methode navigateToClub: gere la navigation vers l ecran approprie.
   navigateToClub() {
     this.router.navigate(['/home']);
   }

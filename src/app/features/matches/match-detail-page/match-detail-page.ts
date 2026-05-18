@@ -42,6 +42,7 @@ export class MatchDetailPage {
   private matchApiService = inject(MatchApiService);
   private userService = inject(UserService);
 
+
   currentUser = this.userService.currentUser;
 
   successMessage = signal('');
@@ -146,8 +147,37 @@ export class MatchDetailPage {
 
   // Methode joinPublicMatch: gere une action metier de ce bloc.
   joinPublicMatch() {
-    this.errorMessage.set('Le join backend sera branché à l’étape suivante.');
-    this.successMessage.set('');
+    const match = this.match();
+    const user = this.currentUser();
+
+    if (!match || !user) {
+      this.errorMessage.set('Utilisateur ou match introuvable.');
+      this.successMessage.set('');
+      return;
+    }
+
+    this.matchApiService.joinPublicMatch(match.id, user.matricule).subscribe(response => {
+      if (!response) {
+        this.errorMessage.set('Impossible de rejoindre ce match pour le moment.');
+        this.successMessage.set('');
+        return;
+      }
+
+      this.router.navigate(['/payment'], {
+        queryParams: {
+          clubName: match.clubName,
+          courtName: match.courtName,
+          siteName: match.siteName,
+          date: match.date,
+          time: match.time,
+          total: response.amount,
+          visibility: match.visibility,
+          mode: 'JOIN_PUBLIC',
+          matchId: response.matchId,
+          matchParticipantId: response.matchParticipantId,
+        },
+      });
+    });
   }
 
   // Methode payPrivateInvitationSeat: gere une action metier de ce bloc.

@@ -1,10 +1,15 @@
-import { Component, computed, inject } from '@angular/core';
+import { Component, computed, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { ActivatedRoute, Router } from '@angular/router';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
+import { switchMap } from 'rxjs/operators';
+import { of } from 'rxjs';
 import { ReservationService } from '../../../core/services/reservation-service';
 import { UserService } from '../../../core/services/user-service';
+import { PaymentApiService } from '../../../core/services/payment-api.service';
 import { formatDisplayDate } from '../../../core/utils/date.utils';
+
+type MatchVisibility = 'PUBLIC' | 'PRIVATE';
 
 @Component({
   selector: 'app-payment-page',
@@ -18,8 +23,12 @@ export class PaymentPage {
   private router = inject(Router);
   private reservationService = inject(ReservationService);
   private userService = inject(UserService);
+  private paymentApiService = inject(PaymentApiService);
 
   currentUser = this.userService.currentUser;
+
+  paymentError = signal('');
+  isSubmitting = signal(false);
 
   clubName = computed(() => this.route.snapshot.queryParamMap.get('clubName') ?? '—');
   courtName = computed(() => this.route.snapshot.queryParamMap.get('courtName') ?? '—');
@@ -35,6 +44,7 @@ export class PaymentPage {
 
   paymentMode = computed(() => this.route.snapshot.queryParamMap.get('mode') ?? 'CREATE_MATCH');
   matchId = computed(() => this.route.snapshot.queryParamMap.get('matchId') ?? '');
+  matchParticipantId = computed(() => Number(this.route.snapshot.queryParamMap.get('matchParticipantId') ?? 0));
 
   outstandingDebt = computed(() => {
     const user = this.currentUser();
@@ -54,18 +64,15 @@ export class PaymentPage {
     cvc: ['', [Validators.required, Validators.pattern(/^\d{3}$/)]],
   });
 
-  // Methode formatDisplayDate: construit la valeur attendue a partir des donnees disponibles.
   formatDisplayDate(date: string | undefined | null): string {
     return formatDisplayDate(date);
   }
 
-  // Methode isFieldInvalid: verifie une condition metier et renvoie le resultat attendu.
   isFieldInvalid(fieldName: 'cardHolder' | 'cardNumber' | 'expirationDate' | 'cvc'): boolean {
     const field = this.paymentForm.controls[fieldName];
     return field.invalid && (field.touched || field.dirty);
   }
 
-  // Methode getFieldError: recupere les donnees necessaires a cette fonctionnalite.
   getFieldError(fieldName: 'cardHolder' | 'cardNumber' | 'expirationDate' | 'cvc'): string {
     const field = this.paymentForm.controls[fieldName];
     if (!field.errors) return '';
@@ -90,10 +97,16 @@ export class PaymentPage {
     return 'Champ invalide.';
   }
 
-  // Methode submitPayment: traite l action utilisateur avec les validations necessaires.
   submitPayment() {
     if (this.paymentForm.invalid) {
       this.paymentForm.markAllAsTouched();
+      return;
+    }
+
+    this.paymentError.set('');
+
+    if (this.paymentMode() === 'JOIN_PUBLIC') {
+      this.submitJoinPublicPayment();
       return;
     }
 
@@ -119,7 +132,71 @@ export class PaymentPage {
     });
   }
 
-  // Methode navigateBack: gere la navigation vers l ecran approprie.
+  private submitJoinPublicPayment() {
+    const matchParticipantId = this.matchParticipantId();
+    const amount = this.total();
+
+    if (!matchParticipantId) {
+      this.paymentError.set('Participant de match introuvable pour le paiement.');
+      return;
+    }
+
+    const externalReference = this.buildExternalReference();
+
+    this.isSubmitting.set(true);
+
+    this.paymentApiService.createParticipationPayment(
+      matchParticipantId,
+      amount,
+      externalReference
+    ).pipe(
+      switchMap(createdPayment => {
+        if (!createdPayment) {
+          return of(null);
+        }
+
+        return this.paymentApiService.markPaymentAsPaid(createdPayment.id, externalReference);
+      })
+    ).subscribe(paidPayment => {
+      this.isSubmitting.set(false);
+
+      if (!paidPayment) {
+        this.paymentError.set('Impossible de valider le paiement pour le moment.');
+        return;
+      }
+
+      this.router.navigate(['/payment-success'], {
+        queryParams: {
+          clubName: this.clubName(),
+          courtName: this.courtName(),
+          time: this.time(),
+          date: this.date(),
+          siteName: this.siteName(),
+
+          total: this.total(),
+          baseTotal: this.baseTotal(),
+          outstandingDebt: this.outstandingDebt(),
+
+          visibility: this.visibility(),
+          invitedMatricules: this.invitedMatricules(),
+          invitedEmails: this.invitedEmails(),
+
+          mode: this.paymentMode(),
+          matchId: this.matchId(),
+          matchParticipantId: this.matchParticipantId(),
+          paymentId: paidPayment.id,
+          paymentStatus: paidPayment.paymentStatus,
+          externalReference: paidPayment.externalReference,
+        },
+      });
+    });
+  }
+
+  private buildExternalReference(): string {
+    const time = (this.time() || '0000').replace(':', '');
+    return `PAY-${time}-${Math.floor(Math.random() * 9000 + 1000)}`;
+  }
+
   navigateBack() {
     if (
       (this.paymentMode() === 'JOIN_PUBLIC' || this.paymentMode() === 'JOIN_PRIVATE_INVITE') &&
