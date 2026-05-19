@@ -1,54 +1,167 @@
-import { Component, computed, inject } from '@angular/core';
+import { Component, computed, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { Router } from '@angular/router';
-import { NotificationService, AppNotification } from '../../../core/services/notification-service';
 import { UserService } from '../../../core/services/user-service';
-import { EmptyState } from '../../../shared/components/empty-state/empty-state';
-import { PageHeader } from '../../../shared/components/page-header/page-header';
+import {
+  NotificationApiService,
+  NotificationResponseDTO,
+} from '../../../core/services/notification-api.service';
+import { PrivateInvitationApiService } from '../../../core/services/private-invitation-api.service';
+import { MatchApiService } from '../../../core/services/match-api.service';
 
 @Component({
   selector: 'app-notifications-page',
   standalone: true,
-  imports: [CommonModule, EmptyState, PageHeader],
+  imports: [CommonModule],
   templateUrl: './notifications-page.html',
 })
 export class NotificationsPage {
-  private notificationService = inject(NotificationService);
   private userService = inject(UserService);
+  private notificationApiService = inject(NotificationApiService);
+  private privateInvitationApiService = inject(PrivateInvitationApiService);
+  private matchApiService = inject(MatchApiService);
   private router = inject(Router);
+
+  loading = signal(false);
+  actionLoadingId = signal<number | null>(null);
+  notifications = signal<NotificationResponseDTO[]>([]);
+  errorMessage = signal('');
+  successMessage = signal('');
 
   currentUser = this.userService.currentUser;
 
-  notifications = computed<AppNotification[]>(() => {
-    const user = this.currentUser();
-    if (!user) return [];
+  unreadCount = computed(() =>
+    this.notifications().filter(notification => !notification.read).length
+  );
 
-    return this.notificationService.listForUser(user.email, user.matricule);
-  });
-
-  hasResults = computed(() => this.notifications().length > 0);
-
-  // Methode constructor: initialise l etat du composant ou du service au chargement.
   constructor() {
-    const user = this.currentUser();
-    if (user) {
-      this.notificationService.markAllAsReadForUser(user.email, user.matricule);
+    this.loadNotifications();
+  }
+
+  loadNotifications() {
+    this.errorMessage.set('');
+    this.successMessage.set('');
+
+    const matricule = this.currentUser()?.matricule;
+    if (!matricule) {
+      this.notifications.set([]);
+      return;
     }
+
+    this.loading.set(true);
+
+    this.notificationApiService.getNotifications(matricule).subscribe(results => {
+      this.notifications.set(results);
+      this.loading.set(false);
+    });
   }
 
-  // Methode navigateToMatchDetail: gere la navigation vers l ecran approprie.
-  navigateToMatchDetail(matchId?: string) {
-    if (!matchId) return;
-    this.router.navigate(['/match', matchId]);
+  markAsRead(notification: NotificationResponseDTO) {
+    const matricule = this.currentUser()?.matricule;
+    if (!matricule || notification.read) {
+      return;
+    }
+
+    this.actionLoadingId.set(notification.id);
+
+    this.notificationApiService.markAsRead(notification.id, matricule).subscribe(result => {
+      this.actionLoadingId.set(null);
+
+      if (!result) {
+        this.errorMessage.set('Impossible de marquer la notification comme lue.');
+        return;
+      }
+
+      this.notifications.update(items =>
+        items.map(item => item.id === notification.id ? result : item)
+      );
+    });
   }
 
-  // Methode navigateToProfile: gere la navigation vers l ecran approprie.
-  navigateToProfile() {
-    this.router.navigate(['/user']);
+  acceptInvitationAndGoToPayment(notification: NotificationResponseDTO) {
+    const matricule = this.currentUser()?.matricule;
+    const matchId = notification.matchId ?? 0;
+
+    if (!matricule || !matchId) {
+      this.errorMessage.set('Invitation invalide.');
+      return;
+    }
+
+    this.errorMessage.set('');
+    this.successMessage.set('');
+    this.actionLoadingId.set(notification.id);
+
+    this.privateInvitationApiService.acceptInvitation(matchId, matricule).subscribe(result => {
+      if (!result) {
+        this.actionLoadingId.set(null);
+        this.errorMessage.set('Impossible d’accepter l’invitation.');
+        return;
+      }
+
+      if (!notification.read) {
+        this.notificationApiService.markAsRead(notification.id, matricule).subscribe(marked => {
+          if (marked) {
+            this.notifications.update(items =>
+              items.map(item => item.id === notification.id ? marked : item)
+            );
+          }
+        });
+      }
+
+      this.matchApiService.getMatchById(String(result.matchId)).subscribe(match => {
+        this.actionLoadingId.set(null);
+
+        if (!match) {
+          this.errorMessage.set('Impossible de récupérer le match.');
+          return;
+        }
+
+        const startDatetime = String(match.startDatetime || '');
+        const [datePart, timePart = ''] = startDatetime.split('T');
+
+        this.router.navigate(['/payment'], {
+          queryParams: {
+            clubName: match.siteName ?? '—',
+            courtName: match.courtName ?? '—',
+            siteName: match.siteName ?? '',
+            date: datePart ?? '',
+            time: timePart.slice(0, 5) || '—',
+            total: result.amount,
+            visibility: (match.visibility ?? 'PRIVATE').toUpperCase(),
+            mode: 'JOIN_PRIVATE_INVITE',
+            matchId: result.matchId,
+            matchParticipantId: result.matchParticipantId,
+            organizerMatricule: match.organizerMatricule ?? '',
+          },
+        });
+      });
+    });
   }
 
-  // Methode removeNotification: supprime ou reinitialise les donnees concernees.
-  removeNotification(id: string) {
-    this.notificationService.remove(id);
+  openMatch(notification: NotificationResponseDTO) {
+    if (!notification.matchId) {
+      return;
+    }
+
+    this.router.navigate(['/match', notification.matchId]);
+  }
+
+  isPrivateInvitation(notification: NotificationResponseDTO): boolean {
+    return notification.type === 'PRIVATE_MATCH_INVITATION';
+  }
+
+  formatDate(value: string): string {
+    if (!value) return '—';
+
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return value;
+
+    return date.toLocaleString('fr-BE', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
   }
 }

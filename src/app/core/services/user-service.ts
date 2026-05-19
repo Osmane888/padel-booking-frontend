@@ -1,177 +1,158 @@
-import { Injectable, signal } from '@angular/core';
+import { Injectable, inject, signal } from '@angular/core';
+import { Observable, of } from 'rxjs';
+import { map, tap } from 'rxjs/operators';
+import { MemberApiService, BackendCreateMemberRequestDTO, BackendMemberResponseDTO } from './member-api.service';
+import { MemberType, User, UserRole } from '../../models/user.model';
 
 const CURRENT_USER_STORAGE_KEY = 'pb_current_user';
-const USERS_STORAGE_KEY = 'pb_users';
+const CURRENT_USER_MATRICULE_STORAGE_KEY = 'pb_current_user_matricule';
 
-export type Role = 'User' | 'AdminGlobal' | 'AdminClub';
-export type MemberType = 'FREE' | 'SITE' | 'GLOBAL';
-
-export interface UserModel {
-  id: string;
-  firstName: string;
-  lastName: string;
-  email: string;
-  phone?: string;
-  city: string;
-  level: string;
-  matricule: string;
-  role: Role;
-  siteName?: string;
-  bookingBlockedUntil?: string;
-}
+type RegisterPayload = Omit<User, 'id' | 'matricule' | 'role' | 'createdAt'> & {
+  memberType: MemberType;
+  role?: UserRole;
+};
 
 @Injectable({ providedIn: 'root' })
 export class UserService {
-  currentUser = signal<UserModel | null>(this.readCurrentUser());
+  private memberApiService = inject(MemberApiService);
 
-  // Methode register: cree ou ajoute un element selon les regles metier.
-  register(
-    payload: Omit<UserModel, 'id' | 'matricule' | 'role'> & { memberType: MemberType }
-  ): UserModel {
-    const memberType = payload.memberType;
+  private usersState = signal<User[]>([]);
+  currentUser = signal<User | null>(null);
+
+  constructor() {
+    this.refreshUsers();
+    this.restoreCurrentUserFromStorage();
+  }
+
+  refreshUsers(): void {
+    this.memberApiService.getMembers().subscribe(users => {
+      const mapped = users.map(user => this.mapBackendUser(user));
+      this.usersState.set(mapped);
+
+      const current = this.currentUser();
+      if (current) {
+        const fresh = mapped.find(user => user.matricule === current.matricule) ?? null;
+        this.currentUser.set(fresh);
+        if (fresh) {
+          localStorage.setItem(CURRENT_USER_STORAGE_KEY, JSON.stringify(fresh));
+        }
+      }
+    });
+  }
+
+  register(payload: RegisterPayload): Observable<User | null> {
     const normalizedEmail = String(payload.email || '').trim().toLowerCase();
 
     if (!normalizedEmail) {
       throw new Error('L’email est obligatoire.');
     }
 
-    const emailAlreadyExists = this.listUsers().some(
-      user => String(user.email || '').trim().toLowerCase() === normalizedEmail
-    );
-
-    if (emailAlreadyExists) {
-      throw new Error('Un compte existe déjà avec cet email.');
-    }
-
-    if (memberType === 'SITE' && !payload.siteName?.trim()) {
+    if (payload.memberType === 'SITE' && !String(payload.siteName || '').trim() && !payload.siteId) {
       throw new Error('Le site est obligatoire pour un membre SITE.');
     }
 
-    const { memberType: _ignored, ...userData } = payload;
-
-    const user: UserModel = {
-      id: this.generateId(),
-      matricule: this.generateMatricule(memberType),
-      role: 'User',
-      ...userData,
-      email: normalizedEmail,
+    const request: BackendCreateMemberRequestDTO = {
+      matricule: null,
       firstName: String(payload.firstName || '').trim(),
       lastName: String(payload.lastName || '').trim(),
-      phone: String(payload.phone || '').trim(),
-      city: String(payload.city || '').trim(),
-      level: String(payload.level || '').trim(),
-      siteName: payload.siteName?.trim() || undefined,
+      email: normalizedEmail,
+      phone: this.nullIfBlank(payload.phone),
+      city: this.nullIfBlank(payload.city),
+      level: this.nullIfBlank(payload.level),
+      memberType: payload.memberType,
+      role: this.mapFrontendRoleToBackend(payload.role ?? 'User'),
+      siteId: payload.siteId ?? null,
+      active: payload.active ?? true,
     };
 
-    this.saveUser(user);
-    this.persistCurrentUser(user);
+    return this.memberApiService.createMember(request).pipe(
+      map(result => (result ? this.mapBackendUser(result) : null)),
+      tap(user => {
+        if (!user) return;
 
-    return user;
+        this.usersState.update(users => {
+          const next = [...users.filter(item => item.matricule !== user.matricule), user];
+          return next.sort((a, b) =>
+            `${a.lastName} ${a.firstName}`.localeCompare(`${b.lastName} ${b.firstName}`)
+          );
+        });
+
+        this.persistCurrentUser(user);
+      })
+    );
   }
 
-  // Methode loginByEmail: authentifie l utilisateur et met a jour la session.
-  loginByEmail(email: string): UserModel | null {
-    const normalizedEmail = String(email || '').trim().toLowerCase();
-    if (!normalizedEmail) return null;
+  createUser(payload: RegisterPayload): Observable<User | null> {
+    return this.register(payload);
+  }
 
-    const user = this.listUsers().find(
+  loginByEmail(email: string): Observable<User | null> {
+    const normalizedEmail = String(email || '').trim().toLowerCase();
+    if (!normalizedEmail) return of(null);
+
+    const existing = this.listUsers().find(
       item => String(item.email || '').trim().toLowerCase() === normalizedEmail
     );
 
-    if (!user) return null;
+    if (existing) {
+      this.persistCurrentUser(existing);
+      return of(existing);
+    }
 
-    this.persistCurrentUser(user);
-    return user;
-  }
-  // Methode loginByMatricule: authentifie l utilisateur et met a jour la session.
-  loginByMatricule(matricule: string): UserModel | null {
-    const normalizedMatricule = String(matricule || '').trim().toUpperCase();
-    if (!normalizedMatricule) return null;
+    this.refreshUsers();
 
-    const user = this.listUsers().find(
-      item => String(item.matricule || '').trim().toUpperCase() === normalizedMatricule
+    const refreshed = this.listUsers().find(
+      item => String(item.email || '').trim().toLowerCase() === normalizedEmail
     );
 
-    if (!user) return null;
+    if (refreshed) {
+      this.persistCurrentUser(refreshed);
+      return of(refreshed);
+    }
 
-    this.persistCurrentUser(user);
-    return user;
+    return of(null);
   }
 
-  // Methode logout: ferme la session utilisateur courante.
+  loginByMatricule(matricule: string): Observable<User | null> {
+    const normalizedMatricule = String(matricule || '').trim().toUpperCase();
+    if (!normalizedMatricule) return of(null);
+
+    return this.memberApiService.getMemberByMatricule(normalizedMatricule).pipe(
+      map(result => (result ? this.mapBackendUser(result) : null)),
+      tap(user => {
+        if (!user) return;
+
+        this.usersState.update(users => {
+          const next = [...users.filter(item => item.matricule !== user.matricule), user];
+          return next.sort((a, b) =>
+            `${a.lastName} ${a.firstName}`.localeCompare(`${b.lastName} ${b.firstName}`)
+          );
+        });
+
+        this.persistCurrentUser(user);
+      })
+    );
+  }
+
   logout(): void {
     localStorage.removeItem(CURRENT_USER_STORAGE_KEY);
+    localStorage.removeItem(CURRENT_USER_MATRICULE_STORAGE_KEY);
     this.currentUser.set(null);
   }
 
-  // Methode seedAdmins: cree ou ajoute un element selon les regles metier.
+  /**
+   * On garde la méthode pour éviter la casse,
+   * mais maintenant elle ne crée plus d’admins locaux.
+   */
   seedAdmins(): void {
-    const users = this.listUsers();
-
-    const hasGlobalAdmin = users.some(user => user.role === 'AdminGlobal');
-    if (!hasGlobalAdmin) {
-      this.saveUser({
-        id: 'seed-admin-global',
-        firstName: 'Admin',
-        lastName: 'Global',
-        email: 'admin@padel.com',
-        phone: '',
-        city: 'Bruxelles',
-        level: 'Avancé',
-        matricule: 'ADM-GLOBAL',
-        role: 'AdminGlobal',
-      });
-    }
-
-    const siteAdmins = [
-      {
-        id: 'seed-admin-site-court24',
-        email: 'site-court24@padel.com',
-        siteName: 'Court 24 Arena',
-        city: 'Waterloo',
-      },
-      {
-        id: 'seed-admin-site-factory',
-        email: 'site-padel-factory@padel.com',
-        siteName: 'Padel Factory',
-        city: 'Uccle',
-      },
-      {
-        id: 'seed-admin-site-playzone',
-        email: 'site-playzone@padel.com',
-        siteName: 'PlayZone Padely',
-        city: 'Forest',
-      },
-    ];
-
-    for (const siteAdmin of siteAdmins) {
-      const exists = users.some(
-        user => String(user.email || '').trim().toLowerCase() === siteAdmin.email.toLowerCase()
-      );
-
-      if (!exists) {
-        this.saveUser({
-          id: siteAdmin.id,
-          firstName: 'Admin',
-          lastName: 'Site',
-          email: siteAdmin.email,
-          phone: '',
-          city: siteAdmin.city,
-          level: 'Avancé',
-          matricule: `ADM-SITE-${siteAdmin.city.toUpperCase()}`,
-          role: 'AdminClub',
-          siteName: siteAdmin.siteName,
-        });
-      }
-    }
+    // no-op : les admins doivent venir de la DB
   }
 
-  // Methode updateCurrent: met a jour les donnees et maintient la coherence de l etat.
-  updateCurrent(patch: Partial<UserModel>): void {
+  updateCurrent(patch: Partial<User>): void {
     const user = this.currentUser();
     if (!user) return;
 
-    const updatedUser: UserModel = {
+    const updatedUser: User = {
       ...user,
       ...patch,
       email: patch.email ? String(patch.email).trim().toLowerCase() : user.email,
@@ -181,59 +162,40 @@ export class UserService {
           : user.siteName,
     };
 
-    this.saveUser(updatedUser);
     this.persistCurrentUser(updatedUser);
   }
 
-  // Methode listUsers: recupere les donnees necessaires a cette fonctionnalite.
-  listUsers(): UserModel[] {
-    try {
-      const raw = localStorage.getItem(USERS_STORAGE_KEY);
-      const parsed = raw ? (JSON.parse(raw) as UserModel[]) : [];
-
-      return Array.isArray(parsed)
-        ? parsed.map(user => ({
-          ...user,
-          email: String(user.email || '').trim().toLowerCase(),
-          firstName: String(user.firstName || '').trim(),
-          lastName: String(user.lastName || '').trim(),
-          city: String(user.city || '').trim(),
-          level: String(user.level || '').trim(),
-          matricule: String(user.matricule || '').trim(),
-          siteName: user.siteName ? String(user.siteName).trim() : undefined,
-          phone: user.phone ? String(user.phone).trim() : '',
-        }))
-        : [];
-    } catch {
-      return [];
-    }
+  listUsers(): User[] {
+    return this.usersState();
   }
 
-  // Methode getUserByMatricule: recupere les donnees necessaires a cette fonctionnalite.
-  getUserByMatricule(matricule: string): UserModel | undefined {
+  getUserByMatricule(matricule: string): User | undefined {
     const normalizedMatricule = String(matricule || '').trim();
     if (!normalizedMatricule) return undefined;
 
-    return this.listUsers().find(
+    return this.usersState().find(
       user => String(user.matricule || '').trim() === normalizedMatricule
     );
   }
 
-  // Methode getMemberTypeFromMatricule: recupere les donnees necessaires a cette fonctionnalite.
   getMemberTypeFromMatricule(matricule: string): MemberType {
+    const user = this.getUserByMatricule(matricule);
+    if (user?.memberType) return user.memberType;
+
     const value = String(matricule || '').trim().toUpperCase();
 
+    if (value.startsWith('AG')) return 'GLOBAL';
+    if (value.startsWith('AS')) return 'SITE';
     if (value.startsWith('G')) return 'GLOBAL';
     if (value.startsWith('S')) return 'SITE';
     return 'FREE';
   }
 
-  // Methode blockBookingForDays: gere block booking for days de ce bloc.
   blockBookingForDays(matricule: string, days: number): void {
     const normalizedMatricule = String(matricule || '').trim();
     if (!normalizedMatricule || days <= 0) return;
 
-    const users = this.listUsers();
+    const users = [...this.usersState()];
     const index = users.findIndex(user => user.matricule === normalizedMatricule);
     if (index < 0) return;
 
@@ -245,20 +207,18 @@ export class UserService {
       bookingBlockedUntil: until.toISOString(),
     };
 
-    localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(users));
+    this.usersState.set(users);
 
     if (this.currentUser()?.matricule === normalizedMatricule) {
-      this.currentUser.set(users[index]);
-      localStorage.setItem(CURRENT_USER_STORAGE_KEY, JSON.stringify(users[index]));
+      this.persistCurrentUser(users[index]);
     }
   }
 
-  // Methode clearBookingBlock: supprime ou reinitialise les donnees concernees.
   clearBookingBlock(matricule: string): void {
     const normalizedMatricule = String(matricule || '').trim();
     if (!normalizedMatricule) return;
 
-    const users = this.listUsers();
+    const users = [...this.usersState()];
     const index = users.findIndex(user => user.matricule === normalizedMatricule);
     if (index < 0) return;
 
@@ -267,15 +227,13 @@ export class UserService {
       bookingBlockedUntil: undefined,
     };
 
-    localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(users));
+    this.usersState.set(users);
 
     if (this.currentUser()?.matricule === normalizedMatricule) {
-      this.currentUser.set(users[index]);
-      localStorage.setItem(CURRENT_USER_STORAGE_KEY, JSON.stringify(users[index]));
+      this.persistCurrentUser(users[index]);
     }
   }
 
-  // Methode isBookingBlocked: verifie une condition metier et renvoie le resultat attendu.
   isBookingBlocked(matricule: string): boolean {
     const user = this.getUserByMatricule(matricule);
     if (!user?.bookingBlockedUntil) return false;
@@ -283,64 +241,81 @@ export class UserService {
     return new Date(user.bookingBlockedUntil).getTime() > Date.now();
   }
 
-  // Methode getBookingBlockedUntil: recupere les donnees necessaires a cette fonctionnalite.
   getBookingBlockedUntil(matricule: string): string | null {
     const user = this.getUserByMatricule(matricule);
     return user?.bookingBlockedUntil ?? null;
   }
 
-  // Methode saveUser: met a jour les donnees et maintient la coherence de l etat.
-  private saveUser(user: UserModel): void {
-    const users = this.listUsers();
-    const index = users.findIndex(
-      item => String(item.email || '').trim().toLowerCase() === String(user.email || '').trim().toLowerCase()
-    );
-
-    if (index >= 0) {
-      users[index] = user;
-    } else {
-      users.push(user);
-    }
-
-    localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(users));
-  }
-
-  // Methode persistCurrentUser: met a jour les donnees et maintient la coherence de l etat.
-  private persistCurrentUser(user: UserModel): void {
+  private persistCurrentUser(user: User): void {
     localStorage.setItem(CURRENT_USER_STORAGE_KEY, JSON.stringify(user));
+    localStorage.setItem(CURRENT_USER_MATRICULE_STORAGE_KEY, user.matricule);
     this.currentUser.set(user);
   }
 
-  // Methode readCurrentUser: recupere les donnees necessaires a cette fonctionnalite.
-  private readCurrentUser(): UserModel | null {
-    try {
+  private restoreCurrentUserFromStorage(): void {
+    const matricule = localStorage.getItem(CURRENT_USER_MATRICULE_STORAGE_KEY);
+    if (!matricule) {
       const raw = localStorage.getItem(CURRENT_USER_STORAGE_KEY);
-      return raw ? (JSON.parse(raw) as UserModel) : null;
-    } catch {
-      return null;
+      if (!raw) return;
+
+      try {
+        const parsed = JSON.parse(raw) as User;
+        if (parsed?.matricule) {
+          this.loginByMatricule(parsed.matricule).subscribe();
+        }
+      } catch {
+        // rien
+      }
+      return;
     }
+
+    this.loginByMatricule(matricule).subscribe();
   }
 
-  // Methode generateMatricule: construit la valeur attendue a partir des donnees disponibles.
-  private generateMatricule(memberType: MemberType): string {
-    const prefix =
-      memberType === 'GLOBAL'
-        ? 'G'
-        : memberType === 'SITE'
-          ? 'S'
-          : 'L';
-
-    const digitsCount = memberType === 'GLOBAL' ? 4 : 5;
-
-    let digits = '';
-    for (let index = 0; index < digitsCount; index++) {
-      digits += Math.floor(Math.random() * 10).toString();
-    }
-    return `${prefix}${digits}`;
+  private mapBackendUser(dto: BackendMemberResponseDTO): User {
+    return {
+      id: String(dto.id),
+      firstName: String(dto.firstName || '').trim(),
+      lastName: String(dto.lastName || '').trim(),
+      email: String(dto.email || '').trim().toLowerCase(),
+      phone: dto.phone ? String(dto.phone).trim() : '',
+      city: String(dto.city || '').trim(),
+      level: String(dto.level || '').trim(),
+      matricule: String(dto.matricule || '').trim(),
+      role: this.mapBackendRoleToFrontend(dto.role),
+      siteId: dto.siteId ?? undefined,
+      siteName: dto.siteName ? String(dto.siteName).trim() : undefined,
+      memberType: this.mapBackendMemberType(dto.memberType),
+      active: dto.active,
+      bookingBlockedUntil: dto.blockedUntil ? `${dto.blockedUntil}T00:00:00.000Z` : undefined,
+      createdAt: dto.createdAt ?? new Date().toISOString(),
+    };
   }
 
-  // Methode generateId: construit la valeur attendue a partir des donnees disponibles.
-  private generateId(): string {
-    return `${Date.now()}-${Math.floor(Math.random() * 1e9)}`;
+  private mapBackendRoleToFrontend(role: string | null | undefined): UserRole {
+    const value = String(role || '').trim().toUpperCase();
+
+    if (value === 'ADMIN_GLOBAL') return 'AdminGlobal';
+    if (value === 'ADMIN_SITE') return 'AdminClub';
+    return 'User';
+  }
+
+  private mapFrontendRoleToBackend(role: UserRole): string {
+    if (role === 'AdminGlobal') return 'ADMIN_GLOBAL';
+    if (role === 'AdminClub') return 'ADMIN_SITE';
+    return 'USER';
+  }
+
+  private mapBackendMemberType(value: string | null | undefined): MemberType {
+    const raw = String(value || '').trim().toUpperCase();
+    if (raw === 'GLOBAL') return 'GLOBAL';
+    if (raw === 'SITE') return 'SITE';
+    return 'FREE';
+  }
+
+
+  private nullIfBlank(value: string | undefined): string | null {
+    const normalized = String(value || '').trim();
+    return normalized ? normalized : null;
   }
 }

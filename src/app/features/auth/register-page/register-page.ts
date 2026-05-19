@@ -1,9 +1,10 @@
-import { Component, inject, signal } from '@angular/core';
+import { Component, computed, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
-import { UserService, MemberType } from '../../../core/services/user-service';
+import { UserService } from '../../../core/services/user-service';
 import { ClubService } from '../../../core/services/club.service';
+import { MemberType } from '../../../models/user.model';
 
 @Component({
   selector: 'app-register-page',
@@ -19,8 +20,9 @@ export class RegisterPage {
 
   errorMessage = signal('');
   submitted = signal(false);
+  isSubmitting = signal(false);
 
-  clubs = this.clubService.getClubs();
+  clubs = computed(() => this.clubService.getClubs());
 
   form = this.fb.nonNullable.group({
     firstName: ['', [Validators.required, Validators.minLength(2)]],
@@ -30,23 +32,21 @@ export class RegisterPage {
     city: ['Bruxelles', [Validators.required]],
     level: ['Débutant', [Validators.required]],
     memberType: ['FREE' as MemberType, [Validators.required]],
-    siteName: [''],
+    siteId: [''],
   });
 
-  // Methode isSiteMember: verifie une condition metier et renvoie le resultat attendu.
   get isSiteMember(): boolean {
     return this.form.controls.memberType.value === 'SITE';
   }
 
-  // Methode submit: traite l action utilisateur avec les validations necessaires.
   submit() {
     this.submitted.set(true);
     this.errorMessage.set('');
 
     const memberType = this.form.controls.memberType.value;
-    const siteName = this.form.controls.siteName.value?.trim() || '';
-
-    if (memberType === 'SITE' && !siteName) {
+    const rawSiteId = this.form.controls.siteId.value;
+    const siteId: number | undefined = rawSiteId ? Number(rawSiteId) : undefined;
+    if (memberType === 'SITE' && !siteId) {
       this.errorMessage.set('Sélectionne un club.');
       return;
     }
@@ -56,21 +56,38 @@ export class RegisterPage {
       return;
     }
 
-    try {
-      this.userService.register({
-        firstName: this.form.controls.firstName.value.trim(),
-        lastName: this.form.controls.lastName.value.trim(),
-        email: this.form.controls.email.value.trim().toLowerCase(),
-        phone: this.form.controls.phone.value.trim(),
-        city: this.form.controls.city.value.trim(),
-        level: this.form.controls.level.value.trim(),
-        memberType,
-        siteName: memberType === 'SITE' ? siteName : undefined,
-      });
+    this.isSubmitting.set(true);
 
-      this.router.navigate(['/user']);
-    } catch (error: any) {
-      this.errorMessage.set(error?.message ?? 'Erreur lors de l’inscription.');
-    }
+    this.userService.register({
+      firstName: this.form.controls.firstName.value.trim(),
+      lastName: this.form.controls.lastName.value.trim(),
+      email: this.form.controls.email.value.trim().toLowerCase(),
+      phone: this.form.controls.phone.value.trim(),
+      city: this.form.controls.city.value.trim(),
+      level: this.form.controls.level.value.trim(),
+      memberType,
+      role: 'User',
+      siteId: memberType === 'SITE' ? siteId : undefined,
+      siteName: memberType === 'SITE'
+        ? (this.clubs().find(club => club.id === siteId)?.name ?? undefined)
+        : undefined,
+      active: true,
+      bookingBlockedUntil: undefined,
+    }).subscribe({
+      next: (user) => {
+        this.isSubmitting.set(false);
+
+        if (!user) {
+          this.errorMessage.set('Erreur lors de l’inscription.');
+          return;
+        }
+
+        this.router.navigate(['/user']);
+      },
+      error: (error) => {
+        this.isSubmitting.set(false);
+        this.errorMessage.set(error?.message ?? 'Erreur lors de l’inscription.');
+      }
+    });
   }
 }

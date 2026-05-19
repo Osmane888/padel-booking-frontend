@@ -4,20 +4,20 @@ import { catchError, map, Observable, of } from 'rxjs';
 
 export interface MatchApiResponse {
   id: number;
-  siteId: number;
-  siteName: string;
-  courtId: number;
-  courtName: string;
-  organizerId: number;
-  organizerMatricule: string;
-  organizerFullName: string;
-  startDatetime: string;
-  endDatetime: string;
-  visibility: string;
-  status: string;
-  totalPrice: number;
-  becamePublicAt: string | null;
-  createdAt: string;
+  siteId?: number | null;
+  siteName?: string | null;
+  courtId?: number | null;
+  courtName?: string | null;
+  organizerId?: number | null;
+  organizerMatricule?: string | null;
+  organizerFullName?: string | null;
+  startDatetime?: string | null;
+  endDatetime?: string | null;
+  visibility?: string | null;
+  status?: string | null;
+  totalPrice?: number | null;
+  becamePublicAt?: string | null;
+  createdAt?: string | null;
 }
 
 export interface MatchPlayerView {
@@ -34,19 +34,52 @@ export interface PublicMatchViewModel {
   organizerFullName: string;
   date: string;
   time: string;
-  total: number; // prix par joueur pour rester compatible avec l'écran actuel
-  totalPrice: number; // prix total réel du match
+  total: number;
+  totalPrice: number;
   status: 'CONFIRMED';
   visibility: 'PUBLIC';
   players: MatchPlayerView[];
 }
 
-export interface JoinPublicMatchResponse {
+export interface JoinPublicMatchResponseDTO {
   matchParticipantId: number;
   matchId: number;
-  memberMatricule: string;
   amount: number;
   participantStatus: string;
+}
+
+export interface MatchDetailParticipantResponseDTO {
+  memberId: number | null;
+  matricule: string | null;
+  fullName: string | null;
+  email: string | null;
+  role: string | null;
+  status: string | null;
+  amountDue: number;
+  amountPaid: number;
+  paid: boolean;
+  invitedByOrganizer: boolean;
+  joinedAt: string | null;
+}
+
+export interface MatchDetailResponseDTO {
+  id: number;
+  siteId: number | null;
+  siteName: string | null;
+  courtId: number | null;
+  courtName: string | null;
+  organizerId: number | null;
+  organizerMatricule: string | null;
+  organizerFullName: string | null;
+  startDatetime: string | null;
+  endDatetime: string | null;
+  visibility: string | null;
+  status: string | null;
+  totalPrice: number;
+  becamePublicAt: string | null;
+  createdAt: string | null;
+  participants: MatchDetailParticipantResponseDTO[];
+  invitedEmails: string[];
 }
 
 @Injectable({
@@ -54,7 +87,6 @@ export interface JoinPublicMatchResponse {
 })
 export class MatchApiService {
   private http = inject(HttpClient);
-
   private readonly apiUrl = 'http://localhost:8080/api/matches';
 
   getPublicMatches(): Observable<PublicMatchViewModel[]> {
@@ -68,19 +100,84 @@ export class MatchApiService {
   }
 
   getMatchById(id: string | number): Observable<MatchApiResponse | null> {
-    return this.http.get<MatchApiResponse>(`${this.apiUrl}/${id}`).pipe(
+    const value = String(id || '').trim();
+    if (!value) {
+      return of(null);
+    }
+
+    return this.http.get<MatchApiResponse>(`${this.apiUrl}/${value}`).pipe(
       catchError(error => {
-        console.error(`Erreur chargement match ${id}`, error);
+        console.error(`Erreur chargement match ${value}`, error);
+        return of(null);
+      })
+    );
+  }
+
+  getMatchDetailById(id: string | number): Observable<MatchDetailResponseDTO | null> {
+    const value = String(id || '').trim();
+    if (!value) {
+      return of(null);
+    }
+
+    return this.http.get<MatchDetailResponseDTO>(`${this.apiUrl}/${value}/detail`).pipe(
+      catchError(error => {
+        console.error(`Erreur chargement détail match ${value}`, error);
         return of(null);
       })
     );
   }
 
   getMatchesByCourt(courtId: number): Observable<MatchApiResponse[]> {
+    if (!courtId) {
+      return of([]);
+    }
+
     return this.http.get<MatchApiResponse[]>(`${this.apiUrl}/court/${courtId}`).pipe(
       catchError(error => {
         console.error(`Erreur chargement matches du terrain ${courtId}`, error);
         return of([]);
+      })
+    );
+  }
+
+  createMatch(
+    courtId: number,
+    organizerMatricule: string,
+    startTime: string,
+    visibility: 'PUBLIC' | 'PRIVATE'
+  ): Observable<MatchApiResponse | null> {
+    if (!courtId || !organizerMatricule || !startTime) {
+      return of(null);
+    }
+
+    return this.http.post<MatchApiResponse>(`${this.apiUrl}`, {
+      courtId,
+      organizerMatricule: String(organizerMatricule || '').trim(),
+      startTime: String(startTime || '').trim(),
+      visibility,
+    }).pipe(
+      catchError(error => {
+        console.error('Erreur création match', error);
+        return of(null);
+      })
+    );
+  }
+
+  joinPublicMatch(
+    matchId: string | number,
+    memberMatricule: string
+  ): Observable<JoinPublicMatchResponseDTO | null> {
+    const value = String(matchId || '').trim();
+    if (!value || !memberMatricule) {
+      return of(null);
+    }
+
+    return this.http.post<JoinPublicMatchResponseDTO>(`${this.apiUrl}/${value}/join`, {
+      memberMatricule: String(memberMatricule || '').trim(),
+    }).pipe(
+      catchError(error => {
+        console.error(`Erreur join match ${value}`, error);
+        return of(null);
       })
     );
   }
@@ -123,33 +220,5 @@ export class MatchApiService {
       date: datePart ?? '',
       time: timePart.slice(0, 5),
     };
-  }
-  joinPublicMatch(matchId: string | number, memberMatricule: string): Observable<JoinPublicMatchResponse | null> {
-    return this.http.post<JoinPublicMatchResponse>(`${this.apiUrl}/${matchId}/join`, {
-      memberMatricule,
-    }).pipe(
-      catchError(error => {
-        console.error(`Erreur join match ${matchId}`, error);
-        return of(null);
-      })
-    );
-  }
-  createMatch(
-    courtId: number,
-    organizerMatricule: string,
-    startTime: string,
-    visibility: 'PUBLIC' | 'PRIVATE'
-  ): Observable<MatchApiResponse | null> {
-    return this.http.post<MatchApiResponse>(`${this.apiUrl}`, {
-      courtId,
-      organizerMatricule,
-      startTime,
-      visibility,
-    }).pipe(
-      catchError(error => {
-        console.error('Erreur création match', error);
-        return of(null);
-      })
-    );
   }
 }

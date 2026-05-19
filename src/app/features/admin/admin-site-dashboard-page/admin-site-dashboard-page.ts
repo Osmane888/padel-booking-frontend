@@ -8,7 +8,7 @@ import {
   AvailabilityApiService,
   SiteClosureResponseDTO
 } from '../../../core/services/availability-api.service';
-import { ReservationService } from '../../../core/services/reservation-service';
+import { StatsApiService, AdminSiteStatsResponseDTO } from '../../../core/services/stats-api.service';
 import { UserService } from '../../../core/services/user-service';
 import { StatCard } from '../../../shared/components/stat-card/stat-card';
 import { PageHeader } from '../../../shared/components/page-header/page-header';
@@ -22,10 +22,10 @@ import { getTodayIso } from '../../../core/utils/date.utils';
   templateUrl: './admin-site-dashboard-page.html',
 })
 export class AdminSiteDashboardPage {
-  private reservationService = inject(ReservationService);
   private userService = inject(UserService);
   private clubService = inject(ClubService);
   private availabilityApiService = inject(AvailabilityApiService);
+  private statsApiService = inject(StatsApiService);
 
   currentUser = this.userService.currentUser;
 
@@ -39,6 +39,19 @@ export class AdminSiteDashboardPage {
   closedWeekdays = signal<number[]>([]);
   reservedSlots = signal<AdminReservedSlotResponseDTO[]>([]);
   siteClosures = signal<SiteClosureResponseDTO[]>([]);
+
+  dashboardStats = signal<AdminSiteStatsResponseDTO>({
+    siteId: 0,
+    siteName: '',
+    totalRevenue: 0,
+    totalMatches: 0,
+    totalPlayers: 0,
+    occupancyRate: 0,
+    totalMembers: 0,
+    totalUsers: 0,
+    totalSiteAdmins: 0,
+    byCourt: [],
+  });
 
   weekdayOptions = [
     { value: 0, label: 'Dim' },
@@ -73,8 +86,6 @@ export class AdminSiteDashboardPage {
   siteId = computed(() => this.site()?.id ?? 0);
   siteName = computed(() => this.site()?.name || this.currentUser()?.siteName || '');
 
-  dashboardStats = computed(() => this.reservationService.getSiteStats(this.siteName()));
-
   maxCourtMatches = computed(() => {
     const values = this.dashboardStats().byCourt.map(court => court.matches);
     return values.length ? Math.max(...values) : 1;
@@ -89,6 +100,8 @@ export class AdminSiteDashboardPage {
         this.siteClosures.set([]);
         return;
       }
+
+      this.loadStats(siteId);
 
       this.availabilityApiService.getWeeklyClosures(siteId).subscribe(response => {
         this.closedWeekdays.set(response?.weekdays ?? []);
@@ -109,6 +122,14 @@ export class AdminSiteDashboardPage {
       this.availabilityApiService.getReservedSlots(siteId, date).subscribe(results => {
         this.reservedSlots.set(results);
       });
+    });
+  }
+
+  private loadStats(siteId: number) {
+    this.statsApiService.getSiteStats(siteId).subscribe(result => {
+      if (result) {
+        this.dashboardStats.set(result);
+      }
     });
   }
 

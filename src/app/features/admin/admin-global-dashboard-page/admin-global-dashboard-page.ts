@@ -9,7 +9,7 @@ import {
   GlobalClosureResponseDTO,
   SiteClosureResponseDTO
 } from '../../../core/services/availability-api.service';
-import { ReservationService } from '../../../core/services/reservation-service';
+import { StatsApiService, AdminGlobalStatsResponseDTO } from '../../../core/services/stats-api.service';
 import { StatCard } from '../../../shared/components/stat-card/stat-card';
 import { PageHeader } from '../../../shared/components/page-header/page-header';
 import { SiteDatePickerComponent } from '../../../shared/components/site-date-picker/site-date-picker';
@@ -22,9 +22,9 @@ import { getTodayIso } from '../../../core/utils/date.utils';
   templateUrl: './admin-global-dashboard-page.html',
 })
 export class AdminGlobalDashboardPage {
-  private reservationService = inject(ReservationService);
   private clubService = inject(ClubService);
   private availabilityApiService = inject(AvailabilityApiService);
+  private statsApiService = inject(StatsApiService);
 
   infoMessage = signal('');
   errorMessage = signal('');
@@ -43,9 +43,17 @@ export class AdminGlobalDashboardPage {
   siteClosures = signal<SiteClosureResponseDTO[]>([]);
   globalClosures = signal<GlobalClosureResponseDTO[]>([]);
 
-  dashboardStats = computed(() =>
-    this.reservationService.getGlobalStatsDetailed()
-  );
+  dashboardStats = signal<AdminGlobalStatsResponseDTO>({
+    totalRevenue: 0,
+    totalMatches: 0,
+    totalPlayers: 0,
+    occupancyRate: 0,
+    totalMembers: 0,
+    totalUsers: 0,
+    totalGlobalAdmins: 0,
+    totalSiteAdmins: 0,
+    bySite: [],
+  });
 
   siteOptions = computed(() => this.clubService.getClubs());
 
@@ -60,6 +68,9 @@ export class AdminGlobalDashboardPage {
   ];
 
   constructor() {
+    this.loadStats();
+    this.loadGlobalClosures();
+
     effect(() => {
       const sites = this.siteOptions();
       if (!sites.length) return;
@@ -98,8 +109,14 @@ export class AdminGlobalDashboardPage {
         this.reservedSlots.set(results);
       });
     });
+  }
 
-    this.loadGlobalClosures();
+  private loadStats() {
+    this.statsApiService.getGlobalStats().subscribe(result => {
+      if (result) {
+        this.dashboardStats.set(result);
+      }
+    });
   }
 
   private loadSiteClosures(siteId: number) {

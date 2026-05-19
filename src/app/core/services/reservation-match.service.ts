@@ -8,20 +8,9 @@ function toVisibility(v: any): MatchVisibility {
   return s === 'PRIVATE' ? 'PRIVATE' : 'PUBLIC';
 }
 
-function toBackendMatchId(value: unknown): number | null {
-  const raw = String(value ?? '').trim();
-  if (!raw) return null;
-
-  const parsed = Number(raw);
-  if (!Number.isInteger(parsed) || parsed <= 0) {
-    return null;
-  }
-
-  return parsed;
-}
-
 type AddReservationData = {
   organizerMatricule: string;
+  currentUserMatricule?: string;
   clubName: string;
   courtName: string;
   time: string;
@@ -31,12 +20,11 @@ type AddReservationData = {
   visibility: MatchVisibility;
   invitedMatricules?: string[];
   invitedEmails?: string[];
-
-  /**
-   * Compat backend detail
-   */
+  acceptedEmails?: string[];
+  players?: MatchPlayer[];
   matchId?: string | null;
   backendMatchId?: number | null;
+  skipConflictCheck?: boolean;
 };
 
 @Injectable({ providedIn: 'root' })
@@ -60,9 +48,12 @@ export class ReservationMatchService {
     const organizer = (data.organizerMatricule || '').trim();
     if (!organizer) throw new Error('Organisateur manquant.');
 
-    const user = this.userService.getUserByMatricule(organizer);
+    const actingMatricule = (data.currentUserMatricule || data.organizerMatricule || '').trim();
+    if (!actingMatricule) throw new Error('Utilisateur manquant.');
+
+    const user = this.userService.getUserByMatricule(actingMatricule);
     const ruleCheck = this.reservationRulesService.canUserReserveClub({
-      matricule: organizer,
+      matricule: actingMatricule,
       userSiteName: user?.siteName,
       clubName,
       reservationDate: date,
@@ -72,30 +63,52 @@ export class ReservationMatchService {
       throw new Error(ruleCheck.message);
     }
 
-    const conflict = reservations.some(r =>
-      r.status === 'CONFIRMED' &&
-      (r.clubName || '').trim().toLowerCase() === clubName.toLowerCase() &&
-      (r.courtName || '').trim().toLowerCase() === courtName.toLowerCase() &&
-      (r.time || '').trim() === time &&
-      (r.date || '').trim() === date
-    );
+    const visibility = toVisibility(data.visibility);
+    const backendMatchId = this.toBackendMatchId(data.backendMatchId ?? data.matchId);
+
+    const conflict = !data.skipConflictCheck && reservations.some(r => {
+      const sameSlot =
+        r.status === 'CONFIRMED' &&
+        (r.clubName || '').trim().toLowerCase() === clubName.toLowerCase() &&
+        (r.courtName || '').trim().toLowerCase() === courtName.toLowerCase() &&
+        (r.time || '').trim() === time &&
+        (r.date || '').trim() === date;
+
+      if (!sameSlot) return false;
+
+      const existingBackendMatchId = this.toBackendMatchId((r as any)?.backendMatchId ?? (r as any)?.matchId);
+
+      if (backendMatchId && existingBackendMatchId && existingBackendMatchId === backendMatchId) {
+        return false;
+      }
+
+      return true;
+    });
 
     if (conflict) {
       throw new Error('Ce créneau est déjà réservé.');
     }
 
-    const nowIso = new Date().toISOString();
-    const visibility = toVisibility(data.visibility);
-
-    if (this.reservationRulesService.isSameDayReservation(date) && visibility === 'PRIVATE') {
+    if (
+      !data.skipConflictCheck &&
+      this.reservationRulesService.isSameDayReservation(date) &&
+      visibility === 'PRIVATE'
+    ) {
       throw new Error('Un match privé ne peut pas être créé le jour même.');
     }
 
-    const players: MatchPlayer[] = [
-      { matricule: organizer, paid: true, joinedAt: nowIso }
-    ];
+    const nowIso = new Date().toISOString();
 
-    if (visibility === 'PRIVATE') {
+    const players: MatchPlayer[] =
+      Array.isArray(data.players) && data.players.length
+        ? data.players.map(player => ({
+          matricule: String(player?.matricule || '').trim(),
+          paid: Boolean(player?.paid),
+          joinedAt: player?.joinedAt || nowIso,
+        }))
+        : [{ matricule: organizer, paid: true, joinedAt: nowIso }];
+
+    if (!Array.isArray(data.players) && visibility === 'PRIVATE') {
       const invitedMatricules = (data.invitedMatricules || [])
         .map(x => (x || '').trim())
         .filter(Boolean)
@@ -120,8 +133,15 @@ export class ReservationMatchService {
       ).slice(0, 3)
       : [];
 
-    const backendMatchId = toBackendMatchId(data.backendMatchId ?? data.matchId);
-    const matchId = backendMatchId ? String(backendMatchId) : (data.matchId ?? null);
+    const acceptedEmails = visibility === 'PRIVATE'
+      ? Array.from(
+        new Set(
+          (data.acceptedEmails || [])
+            .map(e => (e || '').trim().toLowerCase())
+            .filter(Boolean)
+        )
+      )
+      : [];
 
     const item: ReservationModel = {
       id: `${Date.now()}-${Math.floor(Math.random() * 1e9)}`,
@@ -136,17 +156,13 @@ export class ReservationMatchService {
       visibility,
       players: Array.isArray(players) ? players : [],
       invitedEmails,
-      acceptedEmails: [],
+      acceptedEmails,
       status: 'CONFIRMED',
       organizerDebtApplied: false,
       organizerDebtAmount: 0,
-
-      /**
-       * Important: on conserve bien l’id backend ici
-       */
-      matchId,
-      backendMatchId,
-    };
+      matchId: data.matchId ?? (backendMatchId ? String(backendMatchId) : null),
+      backendMatchId: backendMatchId ?? null,
+    } as any;
 
     return {
       reservations: [item, ...reservations],
@@ -319,5 +335,17 @@ export class ReservationMatchService {
     };
 
     return all;
+  }
+
+  private toBackendMatchId(value: unknown): number | null {
+    const raw = String(value ?? '').trim();
+    if (!raw) return null;
+
+    const parsed = Number(raw);
+    if (!Number.isInteger(parsed) || parsed <= 0) {
+      return null;
+    }
+
+    return parsed;
   }
 }

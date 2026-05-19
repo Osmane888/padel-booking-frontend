@@ -31,6 +31,7 @@ export class PaymentSuccessPage {
 
   date = signal<string>('');
   siteName = signal<string>('');
+  organizerMatricule = signal<string>('');
 
   visibility = signal<MatchVisibility>('PUBLIC');
   invitedMatricules = signal<string[]>([]);
@@ -38,6 +39,7 @@ export class PaymentSuccessPage {
 
   paymentMode = signal<string>('CREATE_MATCH');
   matchId = signal<string>('');
+  matchParticipantId = signal<number>(0);
 
   errorMessage = signal('');
   private hasProcessedReservation = signal(false);
@@ -63,6 +65,7 @@ export class PaymentSuccessPage {
 
       this.date.set(params.get('date') ?? '');
       this.siteName.set(params.get('siteName') ?? '');
+      this.organizerMatricule.set(params.get('organizerMatricule') ?? '');
 
       const visibility = (params.get('visibility') ?? 'PUBLIC').toUpperCase();
       this.visibility.set(visibility === 'PRIVATE' ? 'PRIVATE' : 'PUBLIC');
@@ -81,6 +84,7 @@ export class PaymentSuccessPage {
 
       this.paymentMode.set(params.get('mode') ?? 'CREATE_MATCH');
       this.matchId.set(params.get('matchId') ?? '');
+      this.matchParticipantId.set(Number(params.get('matchParticipantId') ?? 0));
 
       this.processReservationOnce();
     });
@@ -96,7 +100,7 @@ export class PaymentSuccessPage {
     }
 
     try {
-      if (this.paymentMode() === 'JOIN_PUBLIC') {
+      if (this.paymentMode() === 'JOIN_PUBLIC' || this.paymentMode() === 'JOIN_PRIVATE_INVITE') {
         const backendMatchId = this.backendMatchId();
 
         if (!backendMatchId) {
@@ -110,72 +114,29 @@ export class PaymentSuccessPage {
 
         if (!alreadyExists) {
           this.reservationService.add({
-            organizerMatricule: user.matricule,
+            currentUserMatricule: user.matricule,
+            organizerMatricule: this.organizerMatricule() || user.matricule,
             clubName: this.clubName(),
             courtName: this.courtName(),
             time: this.time(),
             date: this.date(),
             siteName: this.siteName(),
             total: Number(this.total()) || 0,
-            visibility: 'PUBLIC',
+            visibility: this.visibility(),
             invitedMatricules: [],
             invitedEmails: [],
+            acceptedEmails: [],
             players: [
               {
                 matricule: user.matricule,
                 paid: true,
+                joinedAt: new Date().toISOString(),
               },
             ],
             matchId: String(backendMatchId),
             backendMatchId,
+            skipConflictCheck: true,
           } as any);
-        }
-
-        this.hasProcessedReservation.set(true);
-        return;
-      }
-
-      if (this.paymentMode() === 'JOIN_PRIVATE_INVITE') {
-        const rawMatchId = this.matchId().trim();
-        if (!rawMatchId) {
-          this.errorMessage.set('Invitation introuvable pour le paiement.');
-          return;
-        }
-
-        this.reservationService.acceptPrivateInvitationAndMarkPaid(
-          rawMatchId,
-          user.email,
-          user.matricule
-        );
-
-        const backendMatchId = this.backendMatchId();
-        if (backendMatchId) {
-          const alreadyExists = this.reservationService
-            .listByUser(user.matricule)
-            .some(reservation => this.extractBackendMatchId(reservation) === backendMatchId);
-
-          if (!alreadyExists) {
-            this.reservationService.add({
-              organizerMatricule: user.matricule,
-              clubName: this.clubName(),
-              courtName: this.courtName(),
-              time: this.time(),
-              date: this.date(),
-              siteName: this.siteName(),
-              total: Number(this.total()) || 0,
-              visibility: 'PRIVATE',
-              invitedMatricules: [],
-              invitedEmails: [],
-              players: [
-                {
-                  matricule: user.matricule,
-                  paid: true,
-                },
-              ],
-              matchId: String(backendMatchId),
-              backendMatchId,
-            } as any);
-          }
         }
 
         this.hasProcessedReservation.set(true);
@@ -190,7 +151,8 @@ export class PaymentSuccessPage {
       const backendMatchId = this.backendMatchId();
 
       this.reservationService.add({
-        organizerMatricule: user.matricule,
+        currentUserMatricule: user.matricule,
+        organizerMatricule: this.organizerMatricule() || user.matricule,
         clubName: this.clubName(),
         courtName: this.courtName(),
         time: this.time(),
@@ -200,10 +162,12 @@ export class PaymentSuccessPage {
         visibility: this.visibility(),
         invitedMatricules: this.visibility() === 'PRIVATE' ? this.invitedMatricules() : [],
         invitedEmails: this.visibility() === 'PRIVATE' ? this.invitedEmails() : [],
+        acceptedEmails: [],
         players: [
           {
             matricule: user.matricule,
             paid: true,
+            joinedAt: new Date().toISOString(),
           },
         ],
         matchId: backendMatchId ? String(backendMatchId) : null,

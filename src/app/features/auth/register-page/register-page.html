@@ -69,17 +69,20 @@
 
         <div *ngIf="isSiteMember">
           <label class="mb-2 block text-sm font-semibold text-gray-700">Club</label>
-          <select formControlName="siteName" class="select-field">
+          <select formControlName="siteId" class="select-field">
             <option value="">Choisir un club</option>
-            <option *ngFor="let club of clubs" [value]="club.name">
+            <option *ngFor="let club of clubs()" [value]="club.id">
               {{ club.name }}
             </option>
           </select>
         </div>
 
         <div class="md:col-span-2">
-          <button type="submit" class="primary-button-lg w-full">
-            S’inscrire
+          <button
+            type="submit"
+            class="primary-button-lg w-full"
+            [disabled]="isSubmitting()">
+            {{ isSubmitting() ? 'Inscription...' : 'S’inscrire' }}
           </button>
         </div>
 

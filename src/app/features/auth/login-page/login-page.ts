@@ -16,12 +16,12 @@ export class LoginPage {
   private userService = inject(UserService);
 
   errorMessage = signal('');
+  isSubmitting = signal(false);
 
   loginForm = this.formBuilder.nonNullable.group({
     matricule: ['', [Validators.required, Validators.minLength(2)]],
   });
 
-  // Methode submitLogin: traite l action utilisateur avec les validations necessaires.
   submitLogin() {
     this.errorMessage.set('');
 
@@ -30,24 +30,40 @@ export class LoginPage {
       return;
     }
 
-    const matricule = this.loginForm.getRawValue().matricule;
-    const user = this.userService.loginByMatricule(matricule);
+    const matricule = this.loginForm.getRawValue().matricule.trim();
 
-    if (!user) {
-      this.errorMessage.set('Matricule introuvable.');
+    if (!matricule) {
+      this.errorMessage.set('Le matricule est obligatoire.');
       return;
     }
 
-    if (user.role === 'AdminGlobal') {
-      this.router.navigate(['/admin-global']);
-      return;
-    }
+    this.isSubmitting.set(true);
 
-    if (user.role === 'AdminClub') {
-      this.router.navigate(['/admin-site']);
-      return;
-    }
+    this.userService.loginByMatricule(matricule).subscribe({
+      next: (user) => {
+        this.isSubmitting.set(false);
 
-    this.router.navigate(['/user']);
+        if (!user) {
+          this.errorMessage.set('Matricule introuvable.');
+          return;
+        }
+
+        if (user.role === 'AdminGlobal') {
+          this.router.navigate(['/admin-global']);
+          return;
+        }
+
+        if (user.role === 'AdminClub') {
+          this.router.navigate(['/admin-site']);
+          return;
+        }
+
+        this.router.navigate(['/user']);
+      },
+      error: () => {
+        this.isSubmitting.set(false);
+        this.errorMessage.set('Erreur lors de la connexion.');
+      }
+    });
   }
 }

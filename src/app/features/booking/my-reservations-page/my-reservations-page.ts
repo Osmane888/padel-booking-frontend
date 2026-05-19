@@ -8,6 +8,7 @@ import { ReservationModel } from '../../../models/reservation.model';
 import { getPlayersLabel, isMatchPast } from '../../../core/utils/match.utils';
 import { EmptyState } from '../../../shared/components/empty-state/empty-state';
 import { PageHeader } from '../../../shared/components/page-header/page-header';
+import { PrivateInvitationApiService } from '../../../core/services/private-invitation-api.service';
 
 type ReservationTab = 'ALL' | 'UPCOMING' | 'PAST' | 'CANCELED';
 type ReservationSort = 'RECENT' | 'OLD';
@@ -42,6 +43,7 @@ export class MyReservationsPage {
   private reservationService = inject(ReservationService);
   private userService = inject(UserService);
   private router = inject(Router);
+  private privateInvitationApiService = inject(PrivateInvitationApiService);
 
   currentUser = this.userService.currentUser;
 
@@ -175,10 +177,10 @@ export class MyReservationsPage {
     this.errorMessage.set('');
     this.successMessage.set('');
 
-    const backendMatchId = this.getBackendMatchId(reservation);
+    const backendMatchId = this.extractBackendMatchId(reservation);
 
     if (!backendMatchId) {
-      this.errorMessage.set('Le détail backend n’est pas encore disponible pour cette réservation locale.');
+      this.errorMessage.set('Le détail backend n’est pas encore disponible pour cette réservation.');
       return;
     }
 
@@ -230,6 +232,23 @@ export class MyReservationsPage {
       return;
     }
 
+    const reservation = this.rawReservations().find(item => item.id === reservationId);
+    if (!reservation) {
+      this.errorMessage.set('Réservation introuvable.');
+      return;
+    }
+
+    const backendMatchId = this.extractBackendMatchId(reservation);
+    if (!backendMatchId) {
+      this.errorMessage.set('Le match backend n’est pas encore disponible pour cette réservation.');
+      return;
+    }
+
+    if (!currentUser?.matricule) {
+      this.errorMessage.set('Utilisateur introuvable.');
+      return;
+    }
+
     const emails = [this.inviteEmail1, this.inviteEmail2, this.inviteEmail3]
       .map(value => String(value || '').trim().toLowerCase())
       .filter(Boolean);
@@ -254,7 +273,7 @@ export class MyReservationsPage {
       duplicates.add(email);
     }
 
-    if (currentUser?.email) {
+    if (currentUser.email) {
       const myEmail = String(currentUser.email).trim().toLowerCase();
       if (emails.includes(myEmail)) {
         this.errorMessage.set('Tu ne peux pas t’inviter toi-même.');
@@ -262,56 +281,29 @@ export class MyReservationsPage {
       }
     }
 
-    const unknownEmail = emails.find(email => !this.emailExistsInUsers(email));
-    if (unknownEmail) {
-      this.errorMessage.set(`Cette adresse n'existe pas dans les utilisateurs : ${unknownEmail}`);
-      return;
-    }
+    this.privateInvitationApiService
+      .sendInvitations(backendMatchId, currentUser.matricule, emails)
+      .subscribe(result => {
+        if (!result) {
+          this.errorMessage.set('Impossible d’envoyer les invitations.');
+          return;
+        }
 
-    try {
-      this.reservationService.inviteByEmails(reservationId, emails);
-      this.successMessage.set('Invitations ajoutées au match privé.');
-      this.isInviteModalOpen.set(false);
-      this.inviteEmail1 = '';
-      this.inviteEmail2 = '';
-      this.inviteEmail3 = '';
-    } catch (error: any) {
-      this.errorMessage.set(error?.message ?? 'Erreur lors de l’ajout des invitations.');
-    }
+        this.reservationService.inviteByEmails(reservationId, result.invitedEmails);
+
+        this.successMessage.set(
+          `${result.invitationsCreated} invitation(s) envoyée(s).`
+        );
+
+        this.isInviteModalOpen.set(false);
+        this.inviteEmail1 = '';
+        this.inviteEmail2 = '';
+        this.inviteEmail3 = '';
+      });
   }
 
   private isValidEmail(email: string): boolean {
     return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
-  }
-
-  private emailExistsInUsers(email: string): boolean {
-    const normalizedEmail = String(email || '').trim().toLowerCase();
-
-    return this.userService.listUsers().some(
-      user => String(user.email || '').trim().toLowerCase() === normalizedEmail
-    );
-  }
-
-  private getBackendMatchId(reservation: ReservationModel): number | null {
-    const direct = this.toBackendMatchId(reservation.backendMatchId);
-    if (direct) return direct;
-
-    const legacyMatchId = this.toBackendMatchId(reservation.matchId);
-    if (legacyMatchId) return legacyMatchId;
-
-    return null;
-  }
-
-  private toBackendMatchId(value: unknown): number | null {
-    const raw = String(value ?? '').trim();
-    if (!raw) return null;
-
-    const parsed = Number(raw);
-    if (!Number.isInteger(parsed) || parsed <= 0) {
-      return null;
-    }
-
-    return parsed;
   }
 
   getPlayersLabel(reservation: ReservationModel): string {
@@ -335,5 +327,24 @@ export class MyReservationsPage {
 
   isReservationPast(reservation: ReservationModel): boolean {
     return isMatchPast(reservation.date, reservation.time);
+  }
+
+  private toBackendMatchId(value: unknown): number | null {
+    const raw = String(value ?? '').trim();
+    if (!raw) return null;
+
+    const parsed = Number(raw);
+    if (!Number.isInteger(parsed) || parsed <= 0) {
+      return null;
+    }
+
+    return parsed;
+  }
+
+  private extractBackendMatchId(reservation: any): number | null {
+    const direct = this.toBackendMatchId(reservation?.backendMatchId);
+    if (direct) return direct;
+
+    return this.toBackendMatchId(reservation?.matchId);
   }
 }

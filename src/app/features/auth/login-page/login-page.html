@@ -8,12 +8,12 @@
           Connecte-toi avec ton matricule.
         </p>
       </div>
+
       <div class="mt-4 rounded-2xl bg-gray-50 p-4 text-xs text-gray-600">
         <div class="font-semibold text-gray-900">Comptes de démonstration</div>
-        <div class="mt-2">Admin global : ADM-GLOBAL</div>
-        <div>Admin site Waterloo : ADM-SITE-WATERLOO</div>
-        <div>Admin site Uccle : ADM-SITE-UCCLE</div>
-        <div>Admin site Forest : ADM-SITE-FOREST</div>
+        <div class="mt-2">Utilise un matricule existant en base.</div>
+        <div>Exemple admin global : un membre avec le rôle AdminGlobal</div>
+        <div>Exemple admin site : un membre avec le rôle AdminClub</div>
       </div>
 
       <div *ngIf="errorMessage()" class="status-error mt-6">
@@ -40,8 +40,9 @@
 
         <button
           type="submit"
-          class="primary-button-lg w-full">
-          Se connecter
+          class="primary-button-lg w-full"
+          [disabled]="isSubmitting()">
+          {{ isSubmitting() ? 'Connexion...' : 'Se connecter' }}
         </button>
 
         <div class="text-center text-sm text-gray-600">

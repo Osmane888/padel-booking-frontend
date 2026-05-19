@@ -1,4 +1,5 @@
-export type UserRole = 'Joueur' | 'AdminClub' | 'AdminGlobal';
+export type UserRole = 'User' | 'AdminClub' | 'AdminGlobal';
+export type MemberType = 'FREE' | 'SITE' | 'GLOBAL';
 
 export interface User {
   id: string;
@@ -8,13 +9,16 @@ export interface User {
   phone?: string;
   city: string;
   level: string;
-  matricule: string;  // ex: G1234, S12345, L12345
+  matricule: string;
   role: UserRole;
 
-  // ✅ AJOUTS MINIMAUX (optionnels, donc pas de casse)
-  siteName?: string;              // obligatoire si matricule commence par "S"
-  bookingBlockedUntil?: string;   // ISO date, ex: "2026-03-12T00:00:00.000Z"
+  siteId?: number;
+  siteName?: string;
+
+  memberType?: MemberType;
+  active?: boolean;
+
+  bookingBlockedUntil?: string;
 
   createdAt: string;
 }
-

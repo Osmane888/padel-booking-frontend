@@ -53,7 +53,7 @@
           </span>
 
           <span class="badge-neutral">
-           €{{ getDisplayedAmountToPay() }} / joueur
+            €{{ getDisplayedAmountToPay() }} / joueur
           </span>
         </div>
 
@@ -95,9 +95,9 @@
         <div class="mt-8" *ngIf="match.visibility === 'PRIVATE'">
           <div class="section-title">Invitations email</div>
 
-          <div class="mt-4 grid gap-3 sm:grid-cols-2" *ngIf="match.invitedEmails?.length; else noInvites">
+          <div class="mt-4 grid gap-3 sm:grid-cols-2" *ngIf="displayInvitedEmails().length; else noInvites">
             <div
-              *ngFor="let email of match.invitedEmails"
+              *ngFor="let email of displayInvitedEmails()"
               class="rounded-2xl border bg-gray-50 p-4">
               <div class="text-sm font-semibold text-gray-900">{{ email }}</div>
               <div class="mt-1 text-xs text-gray-600">Invitation enregistrée</div>
@@ -147,8 +147,9 @@
           <button
             *ngIf="canPayPrivateSeat()"
             (click)="payPrivateInvitationSeat()"
-            class="w-full rounded-xl bg-violet-600 px-4 py-3 text-sm font-semibold text-white hover:bg-violet-700">
-            Payer ma place — €{{ getDisplayedAmountToPay() }}
+            class="w-full rounded-xl bg-violet-600 px-4 py-3 text-sm font-semibold text-white hover:bg-violet-700"
+            [disabled]="acceptingPrivateSeat()">
+            {{ acceptingPrivateSeat() ? 'Chargement...' : 'Payer ma place — €' + getDisplayedAmountToPay() }}
           </button>
 
           <div *ngIf="canInvitePlayers()" class="rounded-2xl border p-4">
@@ -174,8 +175,9 @@
 
             <button
               (click)="sendMatchInvitations()"
-              class="dark-button-lg mt-4 w-full">
-              Enregistrer les invitations
+              class="dark-button-lg mt-4 w-full"
+              [disabled]="sendingInvitations()">
+              {{ sendingInvitations() ? 'Envoi...' : 'Enregistrer les invitations' }}
             </button>
           </div>
 

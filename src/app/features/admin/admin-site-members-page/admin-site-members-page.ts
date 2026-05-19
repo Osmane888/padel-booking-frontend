@@ -20,55 +20,16 @@ export class AdminSiteMembersPage {
   searchQuery = signal('');
   selectedRoleFilter = signal<RoleFilter>('ALL');
 
-  // Methode normalizeSiteName: gere normalize site name de ce bloc.
-  private normalizeSiteName(value: string): string {
-    const raw = String(value || '').trim().toLowerCase();
-
-    if (
-      raw === 'court 24 arena' ||
-      raw === 'site_court24_arena_waterloo' ||
-      raw === 'court24' ||
-      raw === 'waterloo'
-    ) {
-      return 'Court 24 Arena';
-    }
-
-    if (
-      raw === 'padel factory' ||
-      raw === 'site_padel_factory_uccle' ||
-      raw === 'factory' ||
-      raw === 'uccle'
-    ) {
-      return 'Padel Factory';
-    }
-
-    if (
-      raw === 'playzone padely' ||
-      raw === 'playzone padel' ||
-      raw === 'site_playzone_padely_forest' ||
-      raw === 'playzone' ||
-      raw === 'forest'
-    ) {
-      return 'PlayZone Padely';
-    }
-
-    return String(value || '').trim();
-  }
-
-  siteName = computed(() => {
-    return this.normalizeSiteName(this.currentUser()?.siteName || '');
-  });
+  siteName = computed(() => this.currentUser()?.siteName || '');
+  siteId = computed(() => this.currentUser()?.siteId || 0);
 
   allUsers = computed(() => this.userService.listUsers());
 
   siteUsers = computed(() => {
-    const adminSite = this.siteName().trim().toLowerCase();
-    if (!adminSite) return [];
+    const currentSiteId = this.siteId();
+    if (!currentSiteId) return [];
 
-    return this.allUsers().filter(user => {
-      const userSite = this.normalizeSiteName(user.siteName || '').trim().toLowerCase();
-      return userSite === adminSite;
-    });
+    return this.allUsers().filter(user => Number(user.siteId || 0) === currentSiteId);
   });
 
   filteredUsers = computed(() => {
@@ -113,22 +74,18 @@ export class AdminSiteMembersPage {
     this.siteUsers().filter(user => String(user.role || '').trim() === 'AdminClub').length
   );
 
-  // Methode handleSearchInput: gere handle search input de ce bloc.
   handleSearchInput(value: string) {
     this.searchQuery.set(value || '');
   }
 
-  // Methode handleRoleFilterChange: gere handle role filter change de ce bloc.
   handleRoleFilterChange(value: string) {
     this.selectedRoleFilter.set((value || 'ALL') as RoleFilter);
   }
 
-  // Methode getRoleLabel: recupere les donnees necessaires a cette fonctionnalite.
   getRoleLabel(role: string): string {
     return getRoleLabel(role);
   }
 
-  // Methode getRoleBadgeClass: recupere les donnees necessaires a cette fonctionnalite.
   getRoleBadgeClass(role: string): string {
     const r = String(role || '').trim();
 

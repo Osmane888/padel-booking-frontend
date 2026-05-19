@@ -2,11 +2,15 @@ import { Component, computed, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { ActivatedRoute, Router } from '@angular/router';
 import { map, switchMap } from 'rxjs/operators';
-import { toSignal } from '@angular/core/rxjs-interop';
+import { toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
-import { of } from 'rxjs';
-import { MatchApiService, MatchApiResponse } from '../../../core/services/match-api.service';
+import { combineLatest, of } from 'rxjs';
+import {
+  MatchApiService,
+  MatchDetailResponseDTO,
+} from '../../../core/services/match-api.service';
 import { UserService } from '../../../core/services/user-service';
+import { PrivateInvitationApiService } from '../../../core/services/private-invitation-api.service';
 
 type MatchDetailPlayer = {
   matricule: string;
@@ -24,8 +28,8 @@ type MatchDetailViewModel = {
   time: string;
   visibility: 'PUBLIC' | 'PRIVATE';
   status: string;
-  total: number;       // prix par joueur
-  totalPrice: number;  // prix total du match
+  total: number;
+  totalPrice: number;
   players: MatchDetailPlayer[];
   invitedEmails: string[];
 };
@@ -41,38 +45,47 @@ export class MatchDetailPage {
   private router = inject(Router);
   private matchApiService = inject(MatchApiService);
   private userService = inject(UserService);
-
+  private privateInvitationApiService = inject(PrivateInvitationApiService);
 
   currentUser = this.userService.currentUser;
 
   successMessage = signal('');
   errorMessage = signal('');
 
+  sendingInvitations = signal(false);
+  acceptingPrivateSeat = signal(false);
+
   inviteEmail1 = '';
   inviteEmail2 = '';
   inviteEmail3 = '';
+
+  refreshTrigger = signal(0);
 
   matchId = toSignal(
     this.route.paramMap.pipe(map(params => params.get('id') ?? '')),
     { initialValue: '' }
   );
 
-  backendMatch = toSignal(
-    this.route.paramMap.pipe(
-      map(params => params.get('id')),
-      switchMap(id => {
+  backendMatchDetail = toSignal(
+    combineLatest([
+      this.route.paramMap.pipe(map(params => params.get('id'))),
+      toObservable(this.refreshTrigger),
+    ]).pipe(
+      switchMap(([id]) => {
         if (!id) return of(null);
-        return this.matchApiService.getMatchById(id);
+        return this.matchApiService.getMatchDetailById(id);
       })
     ),
     { initialValue: null }
   );
 
   match = computed<MatchDetailViewModel | null>(() => {
-    const raw = this.backendMatch();
+    const raw = this.backendMatchDetail();
     if (!raw) return null;
     return this.toDetailViewModel(raw);
   });
+
+  displayInvitedEmails = computed(() => this.match()?.invitedEmails ?? []);
 
   outstandingDebt = computed(() => 0);
 
@@ -82,48 +95,41 @@ export class MatchDetailPage {
 
     if (!match || !user) return '';
 
-    const alreadyInMatch = match.players.some(player => player.matricule === user.matricule);
-    if (alreadyInMatch) {
+    const currentPlayer = match.players.find(player => player.matricule === user.matricule);
+    if (currentPlayer?.paid) {
       return 'Tu participes déjà à ce match.';
     }
 
     return '';
   });
 
-  // Methode navigateBack: gere la navigation vers l ecran approprie.
   navigateBack() {
     this.router.navigate(['/matches-publics']);
   }
 
-  // Methode getPlayersLabel: construit la valeur attendue a partir des donnees disponibles.
   getPlayersLabel(): string {
     const count = this.match()?.players.length ?? 0;
     return `${count}/4 joueurs`;
   }
 
-  // Methode getEmptySlots: construit la valeur attendue a partir des donnees disponibles.
   getEmptySlots(): number[] {
     const count = this.match()?.players.length ?? 0;
     const remaining = Math.max(0, 4 - count);
     return Array.from({ length: remaining }, (_, index) => index + 1);
   }
 
-  // Methode getMatchTotal: recupere les donnees necessaires a cette fonctionnalite.
   getMatchTotal(): number {
     return Number((this.match()?.totalPrice ?? 0).toFixed(2));
   }
 
-  // Methode getDisplayedAmountToPay: recupere les donnees necessaires a cette fonctionnalite.
   getDisplayedAmountToPay(): number {
     return Number((this.match()?.total ?? 0).toFixed(2));
   }
 
-  // Methode isComplete: verifie une condition metier et renvoie le resultat attendu.
   isComplete(): boolean {
     return (this.match()?.players.length ?? 0) >= 4;
   }
 
-  // Methode canJoinPublicMatch: verifie une condition metier et renvoie le resultat attendu.
   canJoinPublicMatch(): boolean {
     const match = this.match();
     const user = this.currentUser();
@@ -135,17 +141,29 @@ export class MatchDetailPage {
     return !match.players.some(player => player.matricule === user.matricule);
   }
 
-  // Methode canPayPrivateSeat: verifie une condition metier et renvoie le resultat attendu.
   canPayPrivateSeat(): boolean {
-    return false;
+    const match = this.match();
+    const user = this.currentUser();
+
+    if (!match || !user) return false;
+    if (match.visibility !== 'PRIVATE') return false;
+    if (match.organizerMatricule === user.matricule) return false;
+
+    const currentPlayer = match.players.find(player => player.matricule === user.matricule);
+    return !currentPlayer?.paid;
   }
 
-  // Methode canInvitePlayers: verifie une condition metier et renvoie le resultat attendu.
   canInvitePlayers(): boolean {
-    return false;
+    const match = this.match();
+    const user = this.currentUser();
+
+    if (!match || !user) return false;
+    if (match.visibility !== 'PRIVATE') return false;
+    if (match.organizerMatricule !== user.matricule) return false;
+
+    return !this.isComplete();
   }
 
-  // Methode joinPublicMatch: gere une action metier de ce bloc.
   joinPublicMatch() {
     const match = this.match();
     const user = this.currentUser();
@@ -175,24 +193,90 @@ export class MatchDetailPage {
           mode: 'JOIN_PUBLIC',
           matchId: response.matchId,
           matchParticipantId: response.matchParticipantId,
+          organizerMatricule: match.organizerMatricule,
         },
       });
     });
   }
 
-  // Methode payPrivateInvitationSeat: gere une action metier de ce bloc.
   payPrivateInvitationSeat() {
-    this.errorMessage.set('Le paiement backend sera branché à l’étape suivante.');
+    const match = this.match();
+    const user = this.currentUser();
+
+    this.errorMessage.set('');
     this.successMessage.set('');
+
+    if (!match || !user) {
+      this.errorMessage.set('Utilisateur ou match introuvable.');
+      return;
+    }
+
+    this.acceptingPrivateSeat.set(true);
+
+    this.privateInvitationApiService.acceptInvitation(Number(match.id), user.matricule).subscribe(result => {
+      this.acceptingPrivateSeat.set(false);
+
+      if (!result) {
+        this.errorMessage.set('Impossible d’accepter l’invitation pour le moment.');
+        return;
+      }
+
+      this.router.navigate(['/payment'], {
+        queryParams: {
+          clubName: match.clubName,
+          courtName: match.courtName,
+          siteName: match.siteName,
+          date: match.date,
+          time: match.time,
+          total: result.amount,
+          visibility: match.visibility,
+          mode: 'JOIN_PRIVATE_INVITE',
+          matchId: result.matchId,
+          matchParticipantId: result.matchParticipantId,
+          organizerMatricule: match.organizerMatricule,
+        },
+      });
+    });
   }
 
-  // Methode sendMatchInvitations: gere une action metier de ce bloc.
   sendMatchInvitations() {
-    this.errorMessage.set('Les invitations backend seront branchées à l’étape suivante.');
+    const match = this.match();
+    const user = this.currentUser();
+
+    this.errorMessage.set('');
     this.successMessage.set('');
+
+    if (!match || !user) {
+      this.errorMessage.set('Utilisateur ou match introuvable.');
+      return;
+    }
+
+    const emails = this.getInvitationEmails();
+
+    if (!emails.length) {
+      this.errorMessage.set('Ajoute au moins une adresse email.');
+      return;
+    }
+
+    this.sendingInvitations.set(true);
+
+    this.privateInvitationApiService.sendInvitations(Number(match.id), user.matricule, emails).subscribe(result => {
+      this.sendingInvitations.set(false);
+
+      if (!result) {
+        this.errorMessage.set('Impossible d’envoyer les invitations.');
+        return;
+      }
+
+      this.inviteEmail1 = '';
+      this.inviteEmail2 = '';
+      this.inviteEmail3 = '';
+
+      this.successMessage.set(`${result.invitationsCreated} invitation(s) envoyée(s).`);
+      this.refreshTrigger.update(value => value + 1);
+    });
   }
 
-  // Methode formatDisplayDate: construit la valeur attendue a partir des donnees disponibles.
   formatDisplayDate(date: string | undefined | null): string {
     if (!date) return '—';
     const [year, month, day] = date.split('-');
@@ -200,10 +284,33 @@ export class MatchDetailPage {
     return `${day}/${month}/${year}`;
   }
 
-  private toDetailViewModel(match: MatchApiResponse): MatchDetailViewModel {
+  private getInvitationEmails(): string[] {
+    return [...new Set(
+      [this.inviteEmail1, this.inviteEmail2, this.inviteEmail3]
+        .map(value => String(value || '').trim().toLowerCase())
+        .filter(Boolean)
+    )];
+  }
+
+  private toDetailViewModel(match: MatchDetailResponseDTO): MatchDetailViewModel {
     const { date, time } = this.extractDateAndTime(match.startDatetime);
     const totalPrice = Number(match.totalPrice ?? 0);
     const perPlayer = Number((totalPrice / 4).toFixed(2));
+
+    const players: MatchDetailPlayer[] = [
+      {
+        matricule: match.organizerMatricule || '—',
+        paid: true,
+      },
+      ...(match.participants || []).map(participant => ({
+        matricule: participant.matricule || '—',
+        paid: Boolean(participant.paid),
+      })),
+    ];
+
+    const uniquePlayers = players.filter((player, index, all) =>
+      all.findIndex(other => other.matricule === player.matricule) === index
+    );
 
     return {
       id: String(match.id),
@@ -214,17 +321,14 @@ export class MatchDetailPage {
       organizerFullName: match.organizerFullName || '—',
       date,
       time,
-      visibility: (match.visibility as 'PUBLIC' | 'PRIVATE') ?? 'PUBLIC',
+      visibility: (String(match.visibility || 'PUBLIC').toUpperCase() === 'PRIVATE' ? 'PRIVATE' : 'PUBLIC'),
       status: match.status || '',
       total: perPlayer,
       totalPrice,
-      players: [
-        {
-          matricule: match.organizerMatricule || '—',
-          paid: true,
-        },
-      ],
-      invitedEmails: [],
+      players: uniquePlayers.slice(0, 4),
+      invitedEmails: (match.invitedEmails || [])
+        .map(email => String(email || '').trim().toLowerCase())
+        .filter(Boolean),
     };
   }
 

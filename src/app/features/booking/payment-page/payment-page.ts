@@ -40,10 +40,11 @@ export class PaymentPage {
   time = computed(() => this.route.snapshot.queryParamMap.get('time') ?? '—');
   date = computed(() => this.route.snapshot.queryParamMap.get('date') ?? '');
   siteName = computed(() => this.route.snapshot.queryParamMap.get('siteName') ?? '');
+  organizerMatricule = computed(() => this.route.snapshot.queryParamMap.get('organizerMatricule') ?? '');
 
   baseTotal = computed(() => Number(this.route.snapshot.queryParamMap.get('total') ?? 0));
 
-  visibility = computed(() => {
+  visibility = computed<MatchVisibility>(() => {
     const value = (this.route.snapshot.queryParamMap.get('visibility') ?? 'PUBLIC').toUpperCase();
     return value === 'PRIVATE' ? 'PRIVATE' : 'PUBLIC';
   });
@@ -58,6 +59,10 @@ export class PaymentPage {
   outstandingDebt = computed(() => {
     const user = this.currentUser();
     if (!user) return 0;
+
+    if (this.paymentMode() !== 'CREATE_MATCH') {
+      return 0;
+    }
 
     return this.reservationService.getOrganizerOutstandingDebt(user.matricule);
   });
@@ -115,7 +120,12 @@ export class PaymentPage {
     this.paymentError.set('');
 
     if (this.paymentMode() === 'JOIN_PUBLIC') {
-      this.submitJoinPublicPayment();
+      this.submitParticipationPayment('JOIN_PUBLIC');
+      return;
+    }
+
+    if (this.paymentMode() === 'JOIN_PRIVATE_INVITE') {
+      this.submitParticipationPayment('JOIN_PRIVATE_INVITE');
       return;
     }
 
@@ -131,6 +141,7 @@ export class PaymentPage {
         time: this.time(),
         date: this.date(),
         siteName: this.siteName(),
+        organizerMatricule: this.organizerMatricule(),
 
         total: this.total(),
         baseTotal: this.baseTotal(),
@@ -142,6 +153,7 @@ export class PaymentPage {
 
         mode: this.paymentMode(),
         matchId: this.matchId(),
+        matchParticipantId: this.matchParticipantId(),
       },
     });
   }
@@ -186,6 +198,7 @@ export class PaymentPage {
           time: this.time(),
           date: this.date(),
           siteName: this.siteName(),
+          organizerMatricule: user.matricule,
 
           total: this.total(),
           baseTotal: this.baseTotal(),
@@ -202,7 +215,7 @@ export class PaymentPage {
     });
   }
 
-  private submitJoinPublicPayment() {
+  private submitParticipationPayment(mode: 'JOIN_PUBLIC' | 'JOIN_PRIVATE_INVITE') {
     const matchParticipantId = this.matchParticipantId();
     const amount = this.total();
 
@@ -242,6 +255,7 @@ export class PaymentPage {
           time: this.time(),
           date: this.date(),
           siteName: this.siteName(),
+          organizerMatricule: this.organizerMatricule(),
 
           total: this.total(),
           baseTotal: this.baseTotal(),
@@ -251,7 +265,7 @@ export class PaymentPage {
           invitedMatricules: this.invitedMatricules(),
           invitedEmails: this.invitedEmails(),
 
-          mode: this.paymentMode(),
+          mode,
           matchId: this.matchId(),
           matchParticipantId: this.matchParticipantId(),
           paymentId: paidPayment.id,
