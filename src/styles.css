@@ -155,4 +155,5 @@
   .table-body-cell-strong {
     @apply px-4 py-4 font-semibold text-gray-900;
   }
+
 }

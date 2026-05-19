@@ -1,14 +1,16 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, computed, effect, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { ActivatedRoute, Router } from '@angular/router';
-import { map } from 'rxjs/operators';
-import { toSignal } from '@angular/core/rxjs-interop';
+import { map, switchMap } from 'rxjs/operators';
+import { combineLatest, of } from 'rxjs';
+import { toObservable, toSignal } from '@angular/core/rxjs-interop';
 
 import { CourtService } from '../../../core/services/court.service';
 import { ClubService } from '../../../core/services/club.service';
 import { ReservationService } from '../../../core/services/reservation-service';
-import { SlotPolicyService } from '../../../core/services/slot-policy.service';
 import { UserService } from '../../../core/services/user-service';
+import { AvailabilityApiService } from '../../../core/services/availability-api.service';
+import { SiteDatePickerComponent } from '../../../shared/components/site-date-picker/site-date-picker';
 
 import { SlotList, SlotItem } from '../components/slot-list/slot-list';
 import { getTodayIso } from '../../../core/utils/date.utils';
@@ -16,7 +18,7 @@ import { getTodayIso } from '../../../core/utils/date.utils';
 @Component({
   selector: 'app-court-detail-page',
   standalone: true,
-  imports: [CommonModule, SlotList],
+  imports: [CommonModule, SlotList, SiteDatePickerComponent],
   templateUrl: './court-detail-page.html',
 })
 export class CourtDetailPage {
@@ -25,8 +27,8 @@ export class CourtDetailPage {
   private courtService = inject(CourtService);
   private clubService = inject(ClubService);
   private reservationService = inject(ReservationService);
-  private slotPolicyService = inject(SlotPolicyService);
   private userService = inject(UserService);
+  private availabilityApiService = inject(AvailabilityApiService);
 
   errorMessage = signal('');
 
@@ -44,12 +46,54 @@ export class CourtDetailPage {
     this.route.snapshot.queryParamMap.get('date') ?? getTodayIso()
   );
 
+  selectedTimeFromUrl = toSignal(
+    this.route.queryParamMap.pipe(map(q => (q.get('time') ?? '').trim())),
+    { initialValue: this.route.snapshot.queryParamMap.get('time') ?? '' }
+  );
+
   selectedSlot = signal<SlotItem | null>(null);
   showConfirmModal = signal(false);
   matchVisibility = signal<'PUBLIC' | 'PRIVATE'>('PRIVATE');
 
+  availability = toSignal(
+    combineLatest([
+      toObservable(this.clubId),
+      toObservable(this.selectedDate),
+    ]).pipe(
+      switchMap(([clubId, date]) => {
+        if (!clubId || !date) {
+          return of(null);
+        }
+        return this.availabilityApiService.getSiteAvailability(clubId, date);
+      })
+    ),
+    { initialValue: null }
+  );
+
+  constructor() {
+    effect(() => {
+      const slots = this.slots();
+      const timeFromUrl = this.selectedTimeFromUrl();
+      const currentSelection = this.selectedSlot();
+
+      if (!slots.length) {
+        if (currentSelection !== null) {
+          this.selectedSlot.set(null);
+        }
+        return;
+      }
+
+      if (currentSelection && slots.some(slot => slot.time === currentSelection.time && slot.isAvailable)) {
+        return;
+      }
+
+      const selectedFromUrl = slots.find(slot => slot.time === timeFromUrl && slot.isAvailable) ?? null;
+      this.selectedSlot.set(selectedFromUrl);
+    });
+  }
+
   club = computed(() => this.clubService.getClubById(this.clubId()));
-  clubName = computed(() => this.club()?.name ?? '—');
+  clubName = computed(() => this.availability()?.siteName ?? this.club()?.name ?? '—');
   clubLocation = computed(() => this.club()?.location ?? '—');
 
   court = computed(() => {
@@ -66,43 +110,24 @@ export class CourtDetailPage {
   pricePerPlayer = computed<number>(() => Number((this.matchTotal() / 4).toFixed(2)));
   totalPrice = computed(() => this.pricePerPlayer());
 
-  isClosed = computed(() => {
-    const site = this.clubName();
-    const date = this.selectedDate();
-    if (!site || site === '—' || !date) return false;
-    return this.slotPolicyService.isClosed(site, date);
-  });
+  isClosed = computed(() => this.availability()?.closed ?? false);
+  closureReason = computed(() => this.availability()?.closureReason ?? null);
 
-  closureReason = computed(() => {
-    const site = this.clubName();
-    const date = this.selectedDate();
-    if (!site || site === '—' || !date) return null;
-    return this.slotPolicyService.getClosureReason(site, date);
-  });
+  availabilitySlots = computed(() => this.availability()?.slots ?? []);
 
-  availableTimes = computed<string[]>(() => {
-    const site = this.clubName();
-    const date = this.selectedDate();
-    if (!site || site === '—' || !date) return [];
-    return this.slotPolicyService.getSlotsForSite(site, date);
-  });
+  availableTimes = computed<string[]>(() =>
+    this.availabilitySlots().map(slot => slot.time)
+  );
 
   slots = computed<SlotItem[]>(() => {
-    const currentCourt = this.court();
-    const site = this.clubName();
-    const dateKey = (this.selectedDate() || '').trim();
-
-    if (!currentCourt || !site || site === '—') return [];
     if (this.isClosed()) return [];
 
-    return this.availableTimes().map(time => ({
-      time,
-      isAvailable: this.reservationService.isSlotAvailable(
-        site,
-        currentCourt.name,
-        dateKey,
-        time
-      ),
+    const currentCourtId = this.courtId();
+    if (!currentCourtId) return [];
+
+    return this.availabilitySlots().map(slot => ({
+      time: slot.time,
+      isAvailable: slot.availableCourts.some(court => court.id === currentCourtId),
     }));
   });
 
@@ -127,7 +152,6 @@ export class CourtDetailPage {
     }
   }
 
-  // Methode setMatchVisibility: met a jour les donnees et maintient la coherence de l etat.
   setMatchVisibility(value: 'PUBLIC' | 'PRIVATE') {
     if (value === 'PRIVATE' && this.isSameDay(this.selectedDate())) {
       this.matchVisibility.set('PUBLIC');
@@ -139,7 +163,6 @@ export class CourtDetailPage {
     this.matchVisibility.set(value);
   }
 
-  // Methode backToCourts: gere back to courts de ce bloc.
   backToCourts() {
     this.router.navigate(['/terrain', this.clubId()], {
       queryParams: {
@@ -148,7 +171,6 @@ export class CourtDetailPage {
     });
   }
 
-  // Methode onDateChange: gere on date change de ce bloc.
   onDateChange(valueOrEvent: string | Event) {
     this.errorMessage.set('');
 
@@ -161,16 +183,33 @@ export class CourtDetailPage {
     this.selectedDate.set(date);
     this.selectedSlot.set(null);
     this.enforceVisibilityRules();
+
+    this.router.navigate([], {
+      relativeTo: this.route,
+      queryParams: {
+        date,
+        time: null,
+      },
+      queryParamsHandling: 'merge',
+    });
   }
 
-  // Methode select: gere select de ce bloc.
   select(slot: SlotItem) {
     this.errorMessage.set('');
     if (!slot.isAvailable) return;
+
     this.selectedSlot.set(slot);
+
+    this.router.navigate([], {
+      relativeTo: this.route,
+      queryParams: {
+        date: this.selectedDate(),
+        time: slot.time,
+      },
+      queryParamsHandling: 'merge',
+    });
   }
 
-  // Methode confirm: traite l action utilisateur avec les validations necessaires.
   confirm() {
     this.errorMessage.set('');
 
@@ -192,17 +231,31 @@ export class CourtDetailPage {
     this.showConfirmModal.set(true);
   }
 
-  // Methode closeConfirm: gere close confirm de ce bloc.
   closeConfirm() {
     this.showConfirmModal.set(false);
   }
 
-  // Methode nextHourLabel: gere next hour label de ce bloc.
   nextHourLabel(time: string): string {
-    return this.slotPolicyService.getEndTime(this.clubName(), time);
+    if (!time) return '—';
+
+    const [hourStr, minuteStr] = time.split(':');
+    const hour = Number(hourStr);
+    const minute = Number(minuteStr);
+
+    if (Number.isNaN(hour) || Number.isNaN(minute)) {
+      return '—';
+    }
+
+    const start = new Date();
+    start.setHours(hour, minute, 0, 0);
+    start.setMinutes(start.getMinutes() + 90);
+
+    const endHour = String(start.getHours()).padStart(2, '0');
+    const endMinute = String(start.getMinutes()).padStart(2, '0');
+
+    return `${endHour}:${endMinute}`;
   }
 
-  // Methode validateReservation: traite l action utilisateur avec les validations necessaires.
   validateReservation() {
     this.errorMessage.set('');
 
@@ -253,7 +306,6 @@ export class CourtDetailPage {
     });
   }
 
-  // Methode goHome: gere la navigation vers l ecran approprie.
   goHome() {
     this.router.navigate(['/home']);
   }

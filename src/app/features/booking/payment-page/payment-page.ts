@@ -7,6 +7,7 @@ import { of } from 'rxjs';
 import { ReservationService } from '../../../core/services/reservation-service';
 import { UserService } from '../../../core/services/user-service';
 import { PaymentApiService } from '../../../core/services/payment-api.service';
+import { MatchApiService } from '../../../core/services/match-api.service';
 import { formatDisplayDate } from '../../../core/utils/date.utils';
 
 type MatchVisibility = 'PUBLIC' | 'PRIVATE';
@@ -24,11 +25,15 @@ export class PaymentPage {
   private reservationService = inject(ReservationService);
   private userService = inject(UserService);
   private paymentApiService = inject(PaymentApiService);
+  private matchApiService = inject(MatchApiService);
 
   currentUser = this.userService.currentUser;
 
   paymentError = signal('');
   isSubmitting = signal(false);
+
+  clubId = computed(() => Number(this.route.snapshot.queryParamMap.get('clubId') ?? 0));
+  courtId = computed(() => Number(this.route.snapshot.queryParamMap.get('courtId') ?? 0));
 
   clubName = computed(() => this.route.snapshot.queryParamMap.get('clubName') ?? '—');
   courtName = computed(() => this.route.snapshot.queryParamMap.get('courtName') ?? '—');
@@ -38,7 +43,11 @@ export class PaymentPage {
 
   baseTotal = computed(() => Number(this.route.snapshot.queryParamMap.get('total') ?? 0));
 
-  visibility = computed(() => this.route.snapshot.queryParamMap.get('visibility') ?? 'PUBLIC');
+  visibility = computed(() => {
+    const value = (this.route.snapshot.queryParamMap.get('visibility') ?? 'PUBLIC').toUpperCase();
+    return value === 'PRIVATE' ? 'PRIVATE' : 'PUBLIC';
+  });
+
   invitedMatricules = computed(() => this.route.snapshot.queryParamMap.get('invitedMatricules') ?? '');
   invitedEmails = computed(() => this.route.snapshot.queryParamMap.get('invitedEmails') ?? '');
 
@@ -110,6 +119,11 @@ export class PaymentPage {
       return;
     }
 
+    if (this.paymentMode() === 'CREATE_MATCH') {
+      this.submitCreateMatchPayment();
+      return;
+    }
+
     this.router.navigate(['/payment-success'], {
       queryParams: {
         clubName: this.clubName(),
@@ -129,6 +143,62 @@ export class PaymentPage {
         mode: this.paymentMode(),
         matchId: this.matchId(),
       },
+    });
+  }
+
+  private submitCreateMatchPayment() {
+    const user = this.currentUser();
+    const courtId = this.courtId();
+    const date = this.date();
+    const time = this.time();
+
+    if (!user) {
+      this.paymentError.set('Utilisateur introuvable.');
+      return;
+    }
+
+    if (!courtId || !date || !time || time === '—') {
+      this.paymentError.set('Informations de réservation invalides.');
+      return;
+    }
+
+    const startTime = `${date}T${time}:00`;
+
+    this.isSubmitting.set(true);
+
+    this.matchApiService.createMatch(
+      courtId,
+      user.matricule,
+      startTime,
+      this.visibility()
+    ).subscribe(createdMatch => {
+      this.isSubmitting.set(false);
+
+      if (!createdMatch) {
+        this.paymentError.set('Impossible de créer le match pour le moment.');
+        return;
+      }
+
+      this.router.navigate(['/payment-success'], {
+        queryParams: {
+          clubName: this.clubName(),
+          courtName: this.courtName(),
+          time: this.time(),
+          date: this.date(),
+          siteName: this.siteName(),
+
+          total: this.total(),
+          baseTotal: this.baseTotal(),
+          outstandingDebt: this.outstandingDebt(),
+
+          visibility: this.visibility(),
+          invitedMatricules: this.invitedMatricules(),
+          invitedEmails: this.invitedEmails(),
+
+          mode: this.paymentMode(),
+          matchId: createdMatch.id,
+        },
+      });
     });
   }
 

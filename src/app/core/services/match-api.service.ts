@@ -134,4 +134,22 @@ export class MatchApiService {
       })
     );
   }
+  createMatch(
+    courtId: number,
+    organizerMatricule: string,
+    startTime: string,
+    visibility: 'PUBLIC' | 'PRIVATE'
+  ): Observable<MatchApiResponse | null> {
+    return this.http.post<MatchApiResponse>(`${this.apiUrl}`, {
+      courtId,
+      organizerMatricule,
+      startTime,
+      visibility,
+    }).pipe(
+      catchError(error => {
+        console.error('Erreur création match', error);
+        return of(null);
+      })
+    );
+  }
 }

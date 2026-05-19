@@ -64,11 +64,16 @@
 
           <div>
             <label class="mb-2 block text-sm font-semibold text-gray-700">Date</label>
-            <input
-              type="date"
-              [ngModel]="selectedDate()"
-              (ngModelChange)="handleDateChange($event)"
-              class="input-field-lg" />
+            <app-site-date-picker
+              [siteId]="selectedClubId() || null"
+              [selectedDate]="selectedDate()"
+              (selectedDateChange)="handleDateChange($event)">
+            </app-site-date-picker>
+          </div>
+
+          <div *ngIf="isClosed()" class="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-700">
+            Site fermé pour cette date
+            <span *ngIf="closureReason()">— {{ closureReason() }}</span>
           </div>
 
           <div>
@@ -82,6 +87,10 @@
                 {{ slot }}
               </option>
             </select>
+
+            <p *ngIf="!isClosed() && availableSlots().length === 0" class="mt-2 text-sm text-gray-600">
+              Aucun créneau disponible pour ce terrain à cette date.
+            </p>
           </div>
 
           <div>
@@ -105,7 +114,7 @@
 
           <button
             (click)="continueToPayment()"
-            [disabled]="!selectedDate() || !selectedTime()"
+            [disabled]="!selectedDate() || !selectedTime() || isClosed()"
             class="primary-button-lg w-full disabled:cursor-not-allowed disabled:opacity-50">
             Continuer vers le paiement
           </button>

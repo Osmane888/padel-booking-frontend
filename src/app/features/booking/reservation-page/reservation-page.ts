@@ -2,8 +2,14 @@ import { Component, computed, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { ActivatedRoute, Router } from '@angular/router';
 import { FormsModule } from '@angular/forms';
-import { SlotPolicyService } from '../../../core/services/slot-policy.service';
+import { combineLatest, of } from 'rxjs';
+import { switchMap } from 'rxjs/operators';
+import { toObservable, toSignal } from '@angular/core/rxjs-interop';
+
+import { ReservationService } from '../../../core/services/reservation-service';
 import { UserService } from '../../../core/services/user-service';
+import { AvailabilityApiService } from '../../../core/services/availability-api.service';
+import { SiteDatePickerComponent } from '../../../shared/components/site-date-picker/site-date-picker';
 
 type MatchVisibility = 'PUBLIC' | 'PRIVATE';
 type MemberType = 'GLOBAL' | 'SITE' | 'FREE';
@@ -11,17 +17,21 @@ type MemberType = 'GLOBAL' | 'SITE' | 'FREE';
 @Component({
   selector: 'app-reservation',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, SiteDatePickerComponent],
   templateUrl: './reservation-page.html',
 })
 export class ReservationPage {
   private router = inject(Router);
   private route = inject(ActivatedRoute);
-  private slotPolicyService = inject(SlotPolicyService);
+  private reservationService = inject(ReservationService);
   private userService = inject(UserService);
+  private availabilityApiService = inject(AvailabilityApiService);
 
   currentUser = this.userService.currentUser;
   errorMessage = signal('');
+
+  selectedClubId = signal(0);
+  selectedCourtId = signal(0);
 
   selectedClubName = signal('');
   selectedCourtName = signal('');
@@ -31,19 +41,43 @@ export class ReservationPage {
   selectedVisibility = signal<MatchVisibility>('PRIVATE');
   totalPrice = signal(60);
 
-  availableSlots = computed(() => {
-    const site = this.selectedSiteName() || this.selectedClubName();
-    const date = this.selectedDate();
+  availability = toSignal(
+    combineLatest([
+      toObservable(this.selectedClubId),
+      toObservable(this.selectedDate),
+    ]).pipe(
+      switchMap(([siteId, date]) => {
+        if (!siteId || !date) {
+          return of(null);
+        }
+        return this.availabilityApiService.getSiteAvailability(siteId, date);
+      })
+    ),
+    { initialValue: null }
+  );
 
-    if (!site || !date) return [];
-    return this.slotPolicyService.getSlotsForSite(site, date);
+  availableSlots = computed(() => {
+    const availability = this.availability();
+    const courtId = this.selectedCourtId();
+
+    if (!availability || availability.closed || !courtId) {
+      return [];
+    }
+
+    return availability.slots
+      .filter(slot => slot.availableCourts.some(court => court.id === courtId))
+      .map(slot => slot.time);
   });
 
   privateMatchDisabled = computed(() => this.isSameDay(this.selectedDate()));
+  isClosed = computed(() => this.availability()?.closed ?? false);
+  closureReason = computed(() => this.availability()?.closureReason ?? null);
 
-  // Methode constructor: initialise l etat du composant ou du service au chargement.
   constructor() {
     this.route.queryParamMap.subscribe(params => {
+      this.selectedClubId.set(Number(params.get('clubId') ?? 0));
+      this.selectedCourtId.set(Number(params.get('courtId') ?? 0));
+
       this.selectedClubName.set(params.get('clubName') ?? '');
       this.selectedCourtName.set(params.get('courtName') ?? '');
       this.selectedDate.set(params.get('date') ?? '');
@@ -56,9 +90,22 @@ export class ReservationPage {
 
       this.enforceVisibilityRules();
     });
+
+    // si le créneau choisi n’est plus dispo, on le vide
+    signalEffect(() => {
+      const slots = this.availableSlots();
+      const selected = this.selectedTime();
+
+      if (!selected) {
+        return;
+      }
+
+      if (!slots.includes(selected)) {
+        this.selectedTime.set('');
+      }
+    });
   }
 
-  // Methode getMemberTypeFromMatricule: recupere les donnees necessaires a cette fonctionnalite.
   private getMemberTypeFromMatricule(matricule: string): MemberType {
     const value = String(matricule || '').trim().toUpperCase();
     if (value.startsWith('G')) return 'GLOBAL';
@@ -66,14 +113,12 @@ export class ReservationPage {
     return 'FREE';
   }
 
-  // Methode getMaxAdvanceDays: recupere les donnees necessaires a cette fonctionnalite.
   private getMaxAdvanceDays(memberType: MemberType): number {
     if (memberType === 'GLOBAL') return 21;
     if (memberType === 'SITE') return 14;
     return 5;
   }
 
-  // Methode getDaysBetweenTodayAnd: recupere les donnees necessaires a cette fonctionnalite.
   private getDaysBetweenTodayAnd(dateIso: string): number {
     if (!dateIso) return Number.POSITIVE_INFINITY;
 
@@ -106,7 +151,6 @@ export class ReservationPage {
     }
   }
 
-  // Methode validateAccess: traite l action utilisateur avec les validations necessaires.
   private validateAccess(): string | null {
     const user = this.currentUser();
     if (!user) return null;
@@ -145,7 +189,6 @@ export class ReservationPage {
     return null;
   }
 
-  // Methode formatDisplayDate: construit la valeur attendue a partir des donnees disponibles.
   formatDisplayDate(date: string | undefined | null): string {
     if (!date) return '—';
     const [year, month, day] = date.split('-');
@@ -153,12 +196,10 @@ export class ReservationPage {
     return `${day}/${month}/${year}`;
   }
 
-  // Methode getVisibilityLabel: recupere les donnees necessaires a cette fonctionnalite.
   getVisibilityLabel(): string {
     return this.selectedVisibility() === 'PUBLIC' ? 'Match public' : 'Match privé';
   }
 
-  // Methode handleDateChange: gere handle date change de ce bloc.
   handleDateChange(value: string) {
     this.errorMessage.set('');
     this.selectedDate.set(value || '');
@@ -179,15 +220,22 @@ export class ReservationPage {
     this.selectedVisibility.set(next);
   }
 
-  // Methode handleTimeChange: gere handle time change de ce bloc.
   handleTimeChange(value: string) {
     this.errorMessage.set('');
     this.selectedTime.set(value || '');
   }
 
-  // Methode continueToPayment: gere continue to payment de ce bloc.
   continueToPayment() {
     this.errorMessage.set('');
+
+    if (this.isClosed()) {
+      this.errorMessage.set(
+        this.closureReason()
+          ? `Site fermé : ${this.closureReason()}`
+          : 'Le site est fermé pour cette date.'
+      );
+      return;
+    }
 
     const accessError = this.validateAccess();
     if (accessError) {
@@ -200,8 +248,21 @@ export class ReservationPage {
       return;
     }
 
+    if (!this.availableSlots().includes(this.selectedTime())) {
+      this.errorMessage.set('Ce créneau n’est plus disponible pour ce terrain.');
+      return;
+    }
+
+    if (!this.selectedClubId() || !this.selectedCourtId()) {
+      this.errorMessage.set('Informations de terrain manquantes. Reviens au détail du terrain.');
+      return;
+    }
+
     this.router.navigate(['/payment'], {
       queryParams: {
+        clubId: this.selectedClubId(),
+        courtId: this.selectedCourtId(),
+
         clubName: this.selectedClubName(),
         courtName: this.selectedCourtName(),
         date: this.selectedDate(),
@@ -209,12 +270,27 @@ export class ReservationPage {
         siteName: this.selectedSiteName(),
         total: this.totalPrice(),
         visibility: this.selectedVisibility(),
+
+        mode: 'CREATE_MATCH',
+        invitedMatricules: '',
+        invitedEmails: '',
       },
     });
   }
 
-  // Methode navigateBack: gere la navigation vers l ecran approprie.
   navigateBack() {
-    this.router.navigate(['/home']);
+    this.router.navigate(['/terrain-detail', this.selectedClubId(), this.selectedCourtId()], {
+      queryParams: {
+        date: this.selectedDate(),
+        time: this.selectedTime() || null,
+      },
+    });
   }
+}
+
+/**
+ * petit helper pour avoir un effect sans tout réimporter autrement
+ */
+function signalEffect(fn: () => void) {
+  fn();
 }

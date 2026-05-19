@@ -30,17 +30,20 @@
     </div>
 
     <div *ngIf="!isClosed() && siteSlots().length > 0" class="mt-6">
-      <div class="text-sm font-semibold text-gray-900">Créneaux du site pour cette date</div>
+      <div class="text-sm font-semibold text-gray-900">Créneaux disponibles du site pour cette date</div>
+
       <div class="mt-3 flex flex-wrap gap-2">
-        <span
+        <button
           *ngFor="let slot of siteSlots()"
+          type="button"
+          (click)="selectSlot(slot)"
           class="rounded-full px-3 py-1 text-xs font-semibold"
           [class.bg-emerald-50]="slot === effectiveSelectedTime()"
           [class.text-emerald-700]="slot === effectiveSelectedTime()"
           [class.bg-gray-100]="slot !== effectiveSelectedTime()"
           [class.text-gray-700]="slot !== effectiveSelectedTime()">
           {{ slot }}
-        </span>
+        </button>
       </div>
     </div>
 
@@ -149,7 +152,7 @@
 
           <div class="mt-4 flex flex-wrap gap-2">
             <span class="badge-neutral">
-              {{ match.time }}
+              {{ formatMatchTime(match.startDatetime) }}
             </span>
 
             <span class="badge-info">
@@ -161,7 +164,7 @@
             </span>
 
             <span class="badge-neutral">
-              €{{ match.total }}
+              €{{ match.amountPerPlayer }}
             </span>
           </div>
         </div>
@@ -170,7 +173,7 @@
 
       <ng-template #noMatches>
         <div class="section-card-plain mt-5">
-          <div class="text-sm font-semibold text-gray-900">Aucun match public pour ce créneau</div>
+          <div class="text-sm font-semibold text-gray-900">Aucun match public pour cette date</div>
           <p class="mt-1 text-sm text-gray-600">
             <ng-container *ngIf="isClosed(); else createPublic">
               Le site est fermé pour cette date.

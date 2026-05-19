@@ -1,18 +1,16 @@
 import { Component, computed, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { ActivatedRoute, Router } from '@angular/router';
-import { map } from 'rxjs/operators';
+import { map, switchMap } from 'rxjs/operators';
+import { combineLatest, of } from 'rxjs';
 import { toSignal } from '@angular/core/rxjs-interop';
-import { CourtService } from '../../../core/services/court.service';
 import { ClubService } from '../../../core/services/club.service';
 import { CourtListModel } from '../../../models/court.model';
-import { ReservationService } from '../../../core/services/reservation-service';
-import { SlotPolicyService } from '../../../core/services/slot-policy.service';
 import { getTodayIso } from '../../../core/utils/date.utils';
 import {
-  MatchApiService,
-  PublicMatchViewModel,
-} from '../../../core/services/match-api.service';
+  AvailabilityApiService,
+  PublicMatchAvailabilityDTO,
+} from '../../../core/services/availability-api.service';
 
 @Component({
   selector: 'app-court-card-page',
@@ -21,11 +19,8 @@ import {
   templateUrl: './court-card-page.html',
 })
 export class CourtCardPage {
-  private courtService = inject(CourtService);
   private clubService = inject(ClubService);
-  private reservationService = inject(ReservationService);
-  private slotPolicyService = inject(SlotPolicyService);
-  private matchApiService = inject(MatchApiService);
+  private availabilityApiService = inject(AvailabilityApiService);
 
   private route = inject(ActivatedRoute);
   private router = inject(Router);
@@ -45,38 +40,32 @@ export class CourtCardPage {
     { initialValue: '' }
   );
 
-  club = computed(() => this.clubService.getClubById(this.clubId()));
+  availability = toSignal(
+    combineLatest([this.route.paramMap, this.route.queryParamMap]).pipe(
+      map(([pm, qm]) => ({
+        siteId: Number(pm.get('id') ?? 0),
+        date: (qm.get('date') ?? getTodayIso()).trim(),
+      })),
+      switchMap(({ siteId, date }) => {
+        if (!siteId || !date) {
+          return of(null);
+        }
 
-  clubName = computed(() => this.club()?.name ?? '—');
-
-  listCourt = computed<CourtListModel[]>(() =>
-    this.courtService.getCourtsByClubId(this.clubId())
+        return this.availabilityApiService.getSiteAvailability(siteId, date);
+      })
+    ),
+    { initialValue: null }
   );
 
-  backendPublicMatches = toSignal(this.matchApiService.getPublicMatches(), {
-    initialValue: [],
-  });
+  club = computed(() => this.clubService.getClubById(this.clubId()));
 
-  isClosed = computed(() => {
-    const site = this.clubName();
-    const date = this.selectedDate();
-    if (!site || site === '—' || !date) return false;
-    return this.slotPolicyService.isClosed(site, date);
-  });
+  clubName = computed(() => this.availability()?.siteName ?? this.club()?.name ?? '—');
 
-  closureReason = computed(() => {
-    const site = this.clubName();
-    const date = this.selectedDate();
-    if (!site || site === '—' || !date) return null;
-    return this.slotPolicyService.getClosureReason(site, date);
-  });
+  isClosed = computed(() => this.availability()?.closed ?? false);
 
-  siteSlots = computed<string[]>(() => {
-    const site = this.clubName();
-    const date = this.selectedDate();
-    if (!site || site === '—' || !date) return [];
-    return this.slotPolicyService.getSlotsForSite(site, date);
-  });
+  closureReason = computed(() => this.availability()?.closureReason ?? null);
+
+  siteSlots = computed<string[]>(() => this.availability()?.slots.map(slot => slot.time) ?? []);
 
   effectiveSelectedTime = computed(() => {
     const selected = (this.selectedTime() || '').trim();
@@ -86,35 +75,42 @@ export class CourtCardPage {
     return slots[0] ?? '';
   });
 
+  selectedSlotAvailability = computed(() => {
+    const selected = this.effectiveSelectedTime();
+    return this.availability()?.slots.find(slot => slot.time === selected) ?? null;
+  });
+
   availableCourts = computed<CourtListModel[]>(() => {
-    const club = (this.clubName() || '').trim();
-    const date = (this.selectedDate() || '').trim();
-    const time = (this.effectiveSelectedTime() || '').trim();
+    if (this.isClosed()) return [];
 
-    if (!club || club === '—' || !time || this.isClosed()) return [];
+    const slot = this.selectedSlotAvailability();
+    if (!slot) return [];
 
-    return this.listCourt().filter(court =>
-      this.reservationService.isSlotAvailable(club, court.name, date, time)
-    );
+    return slot.availableCourts.map(court => ({
+      id: court.id,
+      name: court.name,
+      type: String(court.type || '').toLowerCase().includes('out') ? 'outdoor' : 'indoor',
+      status: 'libre',
+      availableTimes: true,
+    }));
   });
 
-  publicMatches = computed<PublicMatchViewModel[]>(() => {
-    const club = (this.clubName() || '').trim().toLowerCase();
-    const date = (this.selectedDate() || '').trim();
-
-    if (!club || club === '—' || this.isClosed()) return [];
-
-    return this.backendPublicMatches()
-      .filter(match => match.visibility === 'PUBLIC')
-      .filter(match => (match.players?.length ?? 0) < 4)
-      .filter(match => {
-        const matchClub = (match.clubName || match.siteName || '').trim().toLowerCase();
-        return matchClub === club;
-      })
-      .filter(match => (match.date || '').trim() === date);
+  publicMatches = computed<PublicMatchAvailabilityDTO[]>(() => {
+    if (this.isClosed()) return [];
+    return this.availability()?.publicMatches ?? [];
   });
 
-  // Methode goToDetail: gere la navigation vers l ecran approprie.
+  selectSlot(slot: string) {
+    this.router.navigate([], {
+      relativeTo: this.route,
+      queryParams: {
+        date: this.selectedDate(),
+        time: slot,
+      },
+      queryParamsHandling: 'merge',
+    });
+  }
+
   goToDetail(court: CourtListModel) {
     this.router.navigate(['/terrain', this.clubId(), 'court', court.id], {
       queryParams: {
@@ -124,18 +120,21 @@ export class CourtCardPage {
     });
   }
 
-  // Methode goToMatch: gere la navigation vers l ecran approprie.
-  goToMatch(match: PublicMatchViewModel) {
+  goToMatch(match: PublicMatchAvailabilityDTO) {
     this.router.navigate(['/match', match.id]);
   }
 
-  // Methode playersLabel: gere players label de ce bloc.
-  playersLabel(match: PublicMatchViewModel): string {
-    const count = match.players?.length ?? 0;
-    return `${count}/4 joueurs`;
+  playersLabel(match: PublicMatchAvailabilityDTO): string {
+    const occupied = Math.max(0, 4 - (match.remainingPlaces ?? 0));
+    return `${occupied}/4 joueurs`;
   }
 
-  // Methode getClubImage: recupere les donnees necessaires a cette fonctionnalite.
+  formatMatchTime(startDatetime: string): string {
+    if (!startDatetime) return '—';
+    const [, time = ''] = startDatetime.split('T');
+    return time.slice(0, 5) || '—';
+  }
+
   getClubImage(): string {
     const code = (this.club()?.code || '').toLowerCase();
 
@@ -148,7 +147,6 @@ export class CourtCardPage {
     return images[code] || '/assets/image/forest.png';
   }
 
-  // Methode goHome: gere la navigation vers l ecran approprie.
   goHome() {
     this.router.navigate(['/home']);
   }

@@ -1,35 +1,38 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, computed, effect, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
+import { ClubService } from '../../../core/services/club.service';
+import {
+  AdminReservedSlotResponseDTO,
+  AvailabilityApiService
+} from '../../../core/services/availability-api.service';
 import { ReservationService } from '../../../core/services/reservation-service';
 import { UserService } from '../../../core/services/user-service';
-import { SlotPolicyService } from '../../../core/services/slot-policy.service';
 import { StatCard } from '../../../shared/components/stat-card/stat-card';
 import { PageHeader } from '../../../shared/components/page-header/page-header';
+import { SiteDatePickerComponent } from '../../../shared/components/site-date-picker/site-date-picker';
 import { getTodayIso } from '../../../core/utils/date.utils';
 
 @Component({
   selector: 'app-admin-site-dashboard-page',
   standalone: true,
-  imports: [CommonModule, FormsModule, StatCard, PageHeader, RouterLink],
+  imports: [CommonModule, FormsModule, StatCard, PageHeader, RouterLink, SiteDatePickerComponent],
   templateUrl: './admin-site-dashboard-page.html',
 })
 export class AdminSiteDashboardPage {
   private reservationService = inject(ReservationService);
   private userService = inject(UserService);
-  private slotPolicyService = inject(SlotPolicyService);
+  private clubService = inject(ClubService);
+  private availabilityApiService = inject(AvailabilityApiService);
 
   currentUser = this.userService.currentUser;
 
   infoMessage = signal('');
   errorMessage = signal('');
-  selectedClosedDate = signal('');
   selectedScheduleDate = signal(getTodayIso());
-
-  siteName = computed(() => this.currentUser()?.siteName || '');
-
-  dashboardStats = computed(() => this.reservationService.getSiteStats(this.siteName()));
+  closedWeekdays = signal<number[]>([]);
+  reservedSlots = signal<AdminReservedSlotResponseDTO[]>([]);
 
   weekdayOptions = [
     { value: 0, label: 'Dim' },
@@ -41,79 +44,101 @@ export class AdminSiteDashboardPage {
     { value: 6, label: 'Sam' },
   ];
 
-  closedWeekdays = computed(() =>
-    this.slotPolicyService.getClosedWeekdays(this.siteName())
-  );
+  private normalizeSiteName(value: string): string {
+    return String(value || '')
+      .trim()
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/padely/g, 'padel')
+      .replace(/[^a-z0-9]/g, '');
+  }
 
-  closedDates = computed(() =>
-    this.slotPolicyService.getCustomClosedDates(this.siteName())
-  );
+  site = computed(() => {
+    const currentSiteName = this.currentUser()?.siteName || '';
+    const normalizedCurrent = this.normalizeSiteName(currentSiteName);
 
-  reservedSlots = computed(() =>
-    this.reservationService.listReservedSlotsBySiteAndDate(
-      this.siteName(),
-      this.selectedScheduleDate()
-    )
-  );
+    return this.clubService.getClubs().find(club => {
+      const normalizedClub = this.normalizeSiteName(club.name);
+      return normalizedClub === normalizedCurrent;
+    }) ?? null;
+  });
+
+  siteId = computed(() => this.site()?.id ?? 0);
+  siteName = computed(() => this.site()?.name || this.currentUser()?.siteName || '');
+
+  dashboardStats = computed(() => this.reservationService.getSiteStats(this.siteName()));
 
   maxCourtMatches = computed(() => {
     const values = this.dashboardStats().byCourt.map(court => court.matches);
     return values.length ? Math.max(...values) : 1;
   });
 
-  // Methode getCourtWidth: recupere les donnees necessaires a cette fonctionnalite.
+  constructor() {
+    effect(() => {
+      const siteId = this.siteId();
+
+      if (!siteId) {
+        this.closedWeekdays.set([]);
+        return;
+      }
+
+      this.availabilityApiService.getWeeklyClosures(siteId).subscribe(response => {
+        this.closedWeekdays.set(response?.weekdays ?? []);
+      });
+    });
+
+    effect(() => {
+      const siteId = this.siteId();
+      const date = this.selectedScheduleDate();
+
+      if (!siteId || !date) {
+        this.reservedSlots.set([]);
+        return;
+      }
+
+      this.availabilityApiService.getReservedSlots(siteId, date).subscribe(results => {
+        this.reservedSlots.set(results);
+      });
+    });
+  }
+
   getCourtWidth(value: number): number {
     const max = this.maxCourtMatches() || 1;
     return Math.max(10, Math.round((value / max) * 100));
   }
 
-  // Methode isWeekdayClosed: verifie une condition metier et renvoie le resultat attendu.
   isWeekdayClosed(day: number): boolean {
     return this.closedWeekdays().includes(day);
   }
 
-  // Methode toggleClosedWeekday: gere toggle closed weekday de ce bloc.
   toggleClosedWeekday(day: number) {
-    const current = [...this.closedWeekdays()];
-    const next = current.includes(day)
-      ? current.filter(x => x !== day)
-      : [...current, day];
+    const siteId = this.siteId();
 
-    this.slotPolicyService.updateClosedWeekdays(this.siteName(), next);
-    this.infoMessage.set('Jours de fermeture mis à jour.');
-    this.errorMessage.set('');
-  }
-
-  // Methode addClosedDate: cree ou ajoute un element selon les regles metier.
-  addClosedDate() {
-    const date = this.selectedClosedDate().trim();
-    if (!date) {
-      this.errorMessage.set('Choisis une date.');
+    if (!siteId) {
+      this.errorMessage.set('Site introuvable.');
       this.infoMessage.set('');
       return;
     }
 
-    this.slotPolicyService.addCustomClosedDate(this.siteName(), date);
-    this.selectedClosedDate.set('');
-    this.infoMessage.set('Date de fermeture ajoutée.');
-    this.errorMessage.set('');
+    const current = [...this.closedWeekdays()];
+    const next = current.includes(day)
+      ? current.filter(x => x !== day)
+      : [...current, day].sort((a, b) => a - b);
+
+    this.availabilityApiService.updateWeeklyClosures(siteId, next).subscribe(response => {
+      if (!response) {
+        this.errorMessage.set('Impossible de mettre à jour les jours de fermeture.');
+        this.infoMessage.set('');
+        return;
+      }
+
+      this.closedWeekdays.set(response.weekdays);
+      this.infoMessage.set('Jours de fermeture hebdomadaire mis à jour.');
+      this.errorMessage.set('');
+    });
   }
 
-  // Methode removeClosedDate: supprime ou reinitialise les donnees concernees.
-  removeClosedDate(date: string) {
-    this.slotPolicyService.removeCustomClosedDate(this.siteName(), date);
-    this.infoMessage.set('Date de fermeture supprimée.');
-    this.errorMessage.set('');
-  }
-
-  // Methode cancelReservationByAdmin: verifie une condition metier et renvoie le resultat attendu.
-  cancelReservationByAdmin(id: string) {
-    this.reservationService.adminCancelReservation(id);
-    this.infoMessage.set('Réservation annulée.');
-    this.errorMessage.set('');
-  }
-
-  // Methode handleScheduleDateChange: gere handle schedule date change de ce bloc.
   handleScheduleDateChange(value: string) {
     this.selectedScheduleDate.set(value || getTodayIso());
   }

@@ -7,7 +7,7 @@
   </div>
 
   <div class="page-container py-12 sm:py-16 lg:py-20">
-    <div class="grid items-center gap-10 lg:grid-cols-2">
+    <div class="grid gap-10 items-start lg:grid-cols-2">
 
       <div>
         <div class="inline-flex items-center gap-2 rounded-full border bg-white/70 px-3 py-1 text-xs text-gray-700 backdrop-blur">
@@ -23,16 +23,16 @@
           Trouve un terrain près de chez toi, choisis un créneau, paie en ligne et reçois ta confirmation instantanément.
         </p>
 
-        <div class="section-card-plain mt-6 bg-white/80 backdrop-blur">
+        <div class="section-card-plain relative z-30 mt-6 overflow-visible bg-white/80 backdrop-blur">
           <div class="grid gap-3 sm:grid-cols-3">
             <div class="sm:col-span-1">
               <label class="text-xs font-medium text-gray-700">Site</label>
               <select
-                [(ngModel)]="selectedClubId"
-                (ngModelChange)="handleSiteChange()"
+                [ngModel]="selectedClubId()"
+                (ngModelChange)="handleSiteChange($event)"
                 class="select-field mt-1">
                 <option value="">Choisir un site</option>
-                <option *ngFor="let club of clubList" [value]="club.id">
+                <option *ngFor="let club of visibleClubList()" [value]="club.id">
                   {{ club.name }}
                 </option>
               </select>
@@ -40,18 +40,20 @@
 
             <div class="sm:col-span-1">
               <label class="text-xs font-medium text-gray-700">Date</label>
-              <input
-                [(ngModel)]="selectedDate"
-                (ngModelChange)="handleDateChange()"
-                type="date"
-                class="input-field mt-1"
-              />
+              <div class="mt-1">
+                <app-site-date-picker
+                  [siteId]="+selectedClubId() || null"
+                  [selectedDate]="selectedDate()"
+                  (selectedDateChange)="handleDateChange($event)">
+                </app-site-date-picker>
+              </div>
             </div>
 
             <div class="sm:col-span-1">
               <label class="text-xs font-medium text-gray-700">Heure</label>
               <select
-                [(ngModel)]="selectedTime"
+                [ngModel]="selectedTime()"
+                (ngModelChange)="handleTimeChange($event)"
                 class="select-field mt-1">
                 <option value="" *ngIf="getAvailableTimes().length === 0">Aucun créneau</option>
                 <option *ngFor="let t of getAvailableTimes()" [value]="t">
@@ -60,6 +62,7 @@
               </select>
             </div>
           </div>
+
 
           <div *ngIf="errorMessage()" class="status-error mt-4">
             {{ errorMessage() }}
@@ -94,7 +97,7 @@
                 <div>
                   <div class="font-semibold text-gray-900">{{ club.name }}</div>
                   <div class="mt-1 text-xs text-gray-600">
-                    {{ club.city }} • {{ club.type }} • {{ club.courts }} terrains
+                    {{ club.city }} • {{ club.type }} • {{ club.availableCourtsCount }} terrain(s) dispo
                   </div>
                 </div>
 
@@ -104,21 +107,32 @@
                 </div>
               </div>
 
-              <div class="mt-3 flex flex-wrap gap-2">
+              <div *ngIf="club.closed" class="mt-3 rounded-2xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-700">
+                Site fermé
+                <span *ngIf="club.closureReason">— {{ club.closureReason }}</span>
+              </div>
+
+              <div class="mt-3 flex flex-wrap gap-2" *ngIf="!club.closed">
                 <span
                   *ngFor="let slot of club.slots"
                   class="rounded-full border px-3 py-1 text-xs text-gray-700">
                   {{ slot }}
                 </span>
 
+                <span
+                  *ngIf="club.slots.length === 0"
+                  class="rounded-full border px-3 py-1 text-xs text-gray-500">
+                  Aucun créneau
+                </span>
+
                 <button
                   (click)="reservePreview(club.id)"
-                  [disabled]="!canReserveClub(club.id)"
+                  [disabled]="!canReserveClub(club.id) || club.slots.length === 0"
                   class="rounded-full px-3 py-1 text-xs text-white"
-                  [class.bg-emerald-600]="canReserveClub(club.id)"
-                  [class.hover:bg-emerald-700]="canReserveClub(club.id)"
-                  [class.bg-gray-300]="!canReserveClub(club.id)"
-                  [class.cursor-not-allowed]="!canReserveClub(club.id)">
+                  [class.bg-emerald-600]="canReserveClub(club.id) && club.slots.length > 0"
+                  [class.hover:bg-emerald-700]="canReserveClub(club.id) && club.slots.length > 0"
+                  [class.bg-gray-300]="!canReserveClub(club.id) || club.slots.length === 0"
+                  [class.cursor-not-allowed]="!canReserveClub(club.id) || club.slots.length === 0">
                   {{ canReserveClub(club.id) ? 'Réserver' : 'Site non autorisé' }}
                 </button>
               </div>

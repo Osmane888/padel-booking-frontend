@@ -27,7 +27,6 @@
         <div class="p-6">
           <div class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
             <div>
-
               <div
                 class="inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs font-semibold"
                 [class.bg-emerald-50]="court.status === 'libre'"
@@ -69,6 +68,15 @@
               </div>
             </div>
 
+            <div class="mt-4 max-w-xs">
+              <label class="mb-2 block text-sm font-semibold text-gray-700">Date</label>
+              <app-site-date-picker
+                [siteId]="clubId() || null"
+                [selectedDate]="selectedDate()"
+                (selectedDateChange)="onDateChange($event)">
+              </app-site-date-picker>
+            </div>
+
             <div
               *ngIf="isClosed()"
               class="mt-4 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-700">
@@ -82,12 +90,22 @@
               Aucun créneau disponible pour cette date.
             </div>
 
+            <div class="mt-3 flex flex-wrap items-center gap-3 text-[11px]">
+              <span class="inline-flex items-center gap-2 rounded-full bg-emerald-50 px-2.5 py-1 font-medium text-emerald-700">
+                <span class="h-2 w-2 rounded-full bg-emerald-500"></span>
+                Jour ouvert
+              </span>
+
+              <span class="inline-flex items-center gap-2 rounded-full bg-red-50 px-2.5 py-1 font-medium text-red-700">
+                <span class="h-2 w-2 rounded-full bg-red-500"></span>
+                Jour fermé
+              </span>
+            </div>
+
             <app-slot-list
               *ngIf="!isClosed()"
-              [selectedDate]="selectedDate()"
               [slots]="slots()"
               [selectedTime]="selectedSlot()?.time ?? null"
-              (dateChange)="onDateChange($event)"
               (slotSelect)="select($event)">
             </app-slot-list>
           </div>
