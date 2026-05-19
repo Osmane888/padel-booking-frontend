@@ -8,6 +8,18 @@ function toVisibility(v: any): MatchVisibility {
   return s === 'PRIVATE' ? 'PRIVATE' : 'PUBLIC';
 }
 
+function toBackendMatchId(value: unknown): number | null {
+  const raw = String(value ?? '').trim();
+  if (!raw) return null;
+
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed <= 0) {
+    return null;
+  }
+
+  return parsed;
+}
+
 type AddReservationData = {
   organizerMatricule: string;
   clubName: string;
@@ -19,6 +31,12 @@ type AddReservationData = {
   visibility: MatchVisibility;
   invitedMatricules?: string[];
   invitedEmails?: string[];
+
+  /**
+   * Compat backend detail
+   */
+  matchId?: string | null;
+  backendMatchId?: number | null;
 };
 
 @Injectable({ providedIn: 'root' })
@@ -102,6 +120,9 @@ export class ReservationMatchService {
       ).slice(0, 3)
       : [];
 
+    const backendMatchId = toBackendMatchId(data.backendMatchId ?? data.matchId);
+    const matchId = backendMatchId ? String(backendMatchId) : (data.matchId ?? null);
+
     const item: ReservationModel = {
       id: `${Date.now()}-${Math.floor(Math.random() * 1e9)}`,
       createdAt: nowIso,
@@ -119,6 +140,12 @@ export class ReservationMatchService {
       status: 'CONFIRMED',
       organizerDebtApplied: false,
       organizerDebtAmount: 0,
+
+      /**
+       * Important: on conserve bien l’id backend ici
+       */
+      matchId,
+      backendMatchId,
     };
 
     return {

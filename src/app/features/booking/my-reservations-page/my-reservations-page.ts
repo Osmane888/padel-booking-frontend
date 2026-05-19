@@ -280,15 +280,6 @@ export class MyReservationsPage {
     }
   }
 
-  canOpenMatchDetail(reservation: ReservationModel): boolean {
-    return !!this.getBackendMatchId(reservation);
-  }
-
-  private getBackendMatchId(reservation: ReservationModel): string | null {
-    const candidate = String((reservation as any).matchId ?? reservation.id ?? '').trim();
-    return /^\d+$/.test(candidate) ? candidate : null;
-  }
-
   private isValidEmail(email: string): boolean {
     return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
   }
@@ -299,6 +290,28 @@ export class MyReservationsPage {
     return this.userService.listUsers().some(
       user => String(user.email || '').trim().toLowerCase() === normalizedEmail
     );
+  }
+
+  private getBackendMatchId(reservation: ReservationModel): number | null {
+    const direct = this.toBackendMatchId(reservation.backendMatchId);
+    if (direct) return direct;
+
+    const legacyMatchId = this.toBackendMatchId(reservation.matchId);
+    if (legacyMatchId) return legacyMatchId;
+
+    return null;
+  }
+
+  private toBackendMatchId(value: unknown): number | null {
+    const raw = String(value ?? '').trim();
+    if (!raw) return null;
+
+    const parsed = Number(raw);
+    if (!Number.isInteger(parsed) || parsed <= 0) {
+      return null;
+    }
+
+    return parsed;
   }
 
   getPlayersLabel(reservation: ReservationModel): string {

@@ -5,7 +5,8 @@ import { RouterLink } from '@angular/router';
 import { ClubService } from '../../../core/services/club.service';
 import {
   AdminReservedSlotResponseDTO,
-  AvailabilityApiService
+  AvailabilityApiService,
+  SiteClosureResponseDTO
 } from '../../../core/services/availability-api.service';
 import { ReservationService } from '../../../core/services/reservation-service';
 import { UserService } from '../../../core/services/user-service';
@@ -30,9 +31,14 @@ export class AdminSiteDashboardPage {
 
   infoMessage = signal('');
   errorMessage = signal('');
+
   selectedScheduleDate = signal(getTodayIso());
+  selectedClosedDate = signal('');
+  closureReason = signal('');
+
   closedWeekdays = signal<number[]>([]);
   reservedSlots = signal<AdminReservedSlotResponseDTO[]>([]);
+  siteClosures = signal<SiteClosureResponseDTO[]>([]);
 
   weekdayOptions = [
     { value: 0, label: 'Dim' },
@@ -80,12 +86,15 @@ export class AdminSiteDashboardPage {
 
       if (!siteId) {
         this.closedWeekdays.set([]);
+        this.siteClosures.set([]);
         return;
       }
 
       this.availabilityApiService.getWeeklyClosures(siteId).subscribe(response => {
         this.closedWeekdays.set(response?.weekdays ?? []);
       });
+
+      this.loadSiteClosures(siteId);
     });
 
     effect(() => {
@@ -100,6 +109,12 @@ export class AdminSiteDashboardPage {
       this.availabilityApiService.getReservedSlots(siteId, date).subscribe(results => {
         this.reservedSlots.set(results);
       });
+    });
+  }
+
+  private loadSiteClosures(siteId: number) {
+    this.availabilityApiService.getSiteClosures(siteId).subscribe(results => {
+      this.siteClosures.set(results);
     });
   }
 
@@ -139,7 +154,73 @@ export class AdminSiteDashboardPage {
     });
   }
 
+  addClosedDate() {
+    const siteId = this.siteId();
+    const startDate = this.selectedClosedDate().trim();
+
+    if (!siteId) {
+      this.errorMessage.set('Site introuvable.');
+      this.infoMessage.set('');
+      return;
+    }
+
+    if (!startDate) {
+      this.errorMessage.set('Choisis une date de fermeture.');
+      this.infoMessage.set('');
+      return;
+    }
+
+    this.availabilityApiService.createSiteClosure(siteId, {
+      startDate,
+      endDate: startDate,
+      reason: this.closureReason().trim(),
+    }).subscribe(result => {
+      if (!result) {
+        this.errorMessage.set('Impossible d’ajouter la fermeture exceptionnelle.');
+        this.infoMessage.set('');
+        return;
+      }
+
+      this.selectedClosedDate.set('');
+      this.closureReason.set('');
+      this.loadSiteClosures(siteId);
+
+      this.infoMessage.set('Fermeture exceptionnelle ajoutée.');
+      this.errorMessage.set('');
+    });
+  }
+
+  removeClosedDate(closureId: number) {
+    const siteId = this.siteId();
+
+    if (!siteId) {
+      this.errorMessage.set('Site introuvable.');
+      this.infoMessage.set('');
+      return;
+    }
+
+    this.availabilityApiService.deleteSiteClosure(siteId, closureId).subscribe(ok => {
+      if (!ok) {
+        this.errorMessage.set('Impossible de supprimer la fermeture.');
+        this.infoMessage.set('');
+        return;
+      }
+
+      this.loadSiteClosures(siteId);
+
+      this.infoMessage.set('Fermeture exceptionnelle supprimée.');
+      this.errorMessage.set('');
+    });
+  }
+
   handleScheduleDateChange(value: string) {
     this.selectedScheduleDate.set(value || getTodayIso());
+  }
+
+  formatDisplayDate(date: string): string {
+    if (!date) return '—';
+    const [year, month, day] = date.split('-');
+    if (!year || !month || !day) return date;
+    return `${day}/${month}/${year}`;
   }
 }

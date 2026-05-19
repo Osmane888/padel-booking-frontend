@@ -1,11 +1,23 @@
-export type MatchVisibility = 'PUBLIC' | 'PRIVATE';
+export type ReservationVisibility = 'PUBLIC' | 'PRIVATE';
 export type ReservationStatus = 'CONFIRMED' | 'CANCELED';
 
-export interface MatchPlayer {
-  matricule: string;
-  paid: boolean;
-  joinedAt: string;
+/**
+ * Alias de compatibilité avec l’ancien code.
+ */
+export type MatchVisibility = ReservationVisibility;
+
+export interface ReservationPlayer {
+  matricule?: string;
+  email?: string;
+  paid?: boolean;
+  invited?: boolean;
+  joinedAt?: string;
 }
+
+/**
+ * Alias de compatibilité avec l’ancien code.
+ */
+export type MatchPlayer = ReservationPlayer;
 
 export interface ReservationModel {
   id: string;
@@ -15,21 +27,27 @@ export interface ReservationModel {
 
   clubName: string;
   courtName: string;
-  siteName?: string;
-
   date: string;
   time: string;
+  siteName?: string;
 
   total: number;
 
-  visibility: MatchVisibility;
+  visibility: ReservationVisibility;
   status: ReservationStatus;
 
-  players: MatchPlayer[];
+  players?: ReservationPlayer[];
 
+  invitedMatricules?: string[];
   invitedEmails?: string[];
   acceptedEmails?: string[];
 
   organizerDebtApplied?: boolean;
   organizerDebtAmount?: number;
+
+
+  matchId?: string | null;
+
+
+  backendMatchId?: number | null;
 }

@@ -1,6 +1,6 @@
 import { Injectable, inject } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
-import { catchError, Observable, of } from 'rxjs';
+import { catchError, map, Observable, of } from 'rxjs';
 
 export interface AvailabilityCourtResponseDTO {
   id: number;
@@ -63,6 +63,36 @@ export interface AdminReservedSlotResponseDTO {
   visibility: string;
 }
 
+export interface SiteClosureResponseDTO {
+  id: number;
+  siteId: number;
+  siteName: string;
+  startDate: string;
+  endDate: string;
+  reason: string;
+  active: boolean;
+}
+
+export interface CreateSiteClosureRequestDTO {
+  startDate: string;
+  endDate: string;
+  reason: string;
+}
+
+export interface GlobalClosureResponseDTO {
+  id: number;
+  startDate: string;
+  endDate: string;
+  reason: string;
+  active: boolean;
+}
+
+export interface CreateGlobalClosureRequestDTO {
+  startDate: string;
+  endDate: string;
+  reason: string;
+}
+
 @Injectable({
   providedIn: 'root',
 })
@@ -70,6 +100,7 @@ export class AvailabilityApiService {
   private http = inject(HttpClient);
 
   private readonly apiUrl = 'http://localhost:8080/api/sites';
+  private readonly globalClosureApiUrl = 'http://localhost:8080/api/global-closures';
 
   getSiteAvailability(siteId: number, date: string): Observable<SiteAvailabilityResponseDTO | null> {
     if (!siteId || !date) {
@@ -143,6 +174,82 @@ export class AvailabilityApiService {
       catchError(error => {
         console.error(`Erreur chargement réservations site ${siteId} pour ${date}`, error);
         return of([]);
+      })
+    );
+  }
+
+  getSiteClosures(siteId: number): Observable<SiteClosureResponseDTO[]> {
+    if (!siteId) {
+      return of([]);
+    }
+
+    return this.http.get<SiteClosureResponseDTO[]>(`${this.apiUrl}/${siteId}/closures`).pipe(
+      catchError(error => {
+        console.error(`Erreur chargement fermetures site ${siteId}`, error);
+        return of([]);
+      })
+    );
+  }
+
+  createSiteClosure(siteId: number, payload: CreateSiteClosureRequestDTO): Observable<SiteClosureResponseDTO | null> {
+    if (!siteId) {
+      return of(null);
+    }
+
+    return this.http.post<SiteClosureResponseDTO>(`${this.apiUrl}/${siteId}/closures`, payload).pipe(
+      catchError(error => {
+        console.error(`Erreur création fermeture site ${siteId}`, error);
+        return of(null);
+      })
+    );
+  }
+
+  deleteSiteClosure(siteId: number, closureId: number): Observable<boolean> {
+    if (!siteId || !closureId) {
+      return of(false);
+    }
+
+    return this.http.delete(`${this.apiUrl}/${siteId}/closures/${closureId}`, {
+      responseType: 'text',
+    }).pipe(
+      map(() => true),
+      catchError(error => {
+        console.error(`Erreur suppression fermeture ${closureId} site ${siteId}`, error);
+        return of(false);
+      })
+    );
+  }
+
+  getGlobalClosures(): Observable<GlobalClosureResponseDTO[]> {
+    return this.http.get<GlobalClosureResponseDTO[]>(this.globalClosureApiUrl).pipe(
+      catchError(error => {
+        console.error('Erreur chargement fermetures globales', error);
+        return of([]);
+      })
+    );
+  }
+
+  createGlobalClosure(payload: CreateGlobalClosureRequestDTO): Observable<GlobalClosureResponseDTO | null> {
+    return this.http.post<GlobalClosureResponseDTO>(this.globalClosureApiUrl, payload).pipe(
+      catchError(error => {
+        console.error('Erreur création fermeture globale', error);
+        return of(null);
+      })
+    );
+  }
+
+  deleteGlobalClosure(closureId: number): Observable<boolean> {
+    if (!closureId) {
+      return of(false);
+    }
+
+    return this.http.delete(`${this.globalClosureApiUrl}/${closureId}`, {
+      responseType: 'text',
+    }).pipe(
+      map(() => true),
+      catchError(error => {
+        console.error(`Erreur suppression fermeture globale ${closureId}`, error);
+        return of(false);
       })
     );
   }

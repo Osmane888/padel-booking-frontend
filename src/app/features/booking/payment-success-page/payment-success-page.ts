@@ -47,6 +47,10 @@ export class PaymentSuccessPage {
     return `PADEL-${time.replace(':', '')}-${Math.floor(Math.random() * 9000 + 1000)}`;
   });
 
+  backendMatchId = computed<number | null>(() => {
+    return this.toBackendMatchId(this.matchId());
+  });
+
   constructor() {
     this.route.queryParamMap.subscribe(params => {
       this.clubName.set(params.get('clubName') ?? '—');
@@ -93,7 +97,7 @@ export class PaymentSuccessPage {
 
     try {
       if (this.paymentMode() === 'JOIN_PUBLIC') {
-        const backendMatchId = this.matchId().trim();
+        const backendMatchId = this.backendMatchId();
 
         if (!backendMatchId) {
           this.errorMessage.set('Match introuvable pour le paiement.');
@@ -102,7 +106,7 @@ export class PaymentSuccessPage {
 
         const alreadyExists = this.reservationService
           .listByUser(user.matricule)
-          .some(reservation => String((reservation as any).matchId ?? '').trim() === backendMatchId);
+          .some(reservation => this.extractBackendMatchId(reservation) === backendMatchId);
 
         if (!alreadyExists) {
           this.reservationService.add({
@@ -122,7 +126,8 @@ export class PaymentSuccessPage {
                 paid: true,
               },
             ],
-            matchId: backendMatchId,
+            matchId: String(backendMatchId),
+            backendMatchId,
           } as any);
         }
 
@@ -131,17 +136,47 @@ export class PaymentSuccessPage {
       }
 
       if (this.paymentMode() === 'JOIN_PRIVATE_INVITE') {
-        const matchId = this.matchId().trim();
-        if (!matchId) {
+        const rawMatchId = this.matchId().trim();
+        if (!rawMatchId) {
           this.errorMessage.set('Invitation introuvable pour le paiement.');
           return;
         }
 
         this.reservationService.acceptPrivateInvitationAndMarkPaid(
-          matchId,
+          rawMatchId,
           user.email,
           user.matricule
         );
+
+        const backendMatchId = this.backendMatchId();
+        if (backendMatchId) {
+          const alreadyExists = this.reservationService
+            .listByUser(user.matricule)
+            .some(reservation => this.extractBackendMatchId(reservation) === backendMatchId);
+
+          if (!alreadyExists) {
+            this.reservationService.add({
+              organizerMatricule: user.matricule,
+              clubName: this.clubName(),
+              courtName: this.courtName(),
+              time: this.time(),
+              date: this.date(),
+              siteName: this.siteName(),
+              total: Number(this.total()) || 0,
+              visibility: 'PRIVATE',
+              invitedMatricules: [],
+              invitedEmails: [],
+              players: [
+                {
+                  matricule: user.matricule,
+                  paid: true,
+                },
+              ],
+              matchId: String(backendMatchId),
+              backendMatchId,
+            } as any);
+          }
+        }
 
         this.hasProcessedReservation.set(true);
         return;
@@ -151,6 +186,8 @@ export class PaymentSuccessPage {
         this.errorMessage.set('Données de réservation invalides.');
         return;
       }
+
+      const backendMatchId = this.backendMatchId();
 
       this.reservationService.add({
         organizerMatricule: user.matricule,
@@ -163,7 +200,14 @@ export class PaymentSuccessPage {
         visibility: this.visibility(),
         invitedMatricules: this.visibility() === 'PRIVATE' ? this.invitedMatricules() : [],
         invitedEmails: this.visibility() === 'PRIVATE' ? this.invitedEmails() : [],
-        matchId: this.matchId().trim() || null,
+        players: [
+          {
+            matricule: user.matricule,
+            paid: true,
+          },
+        ],
+        matchId: backendMatchId ? String(backendMatchId) : null,
+        backendMatchId,
       } as any);
 
       if (this.outstandingDebt() > 0) {
@@ -183,6 +227,25 @@ export class PaymentSuccessPage {
     } catch (error: any) {
       this.errorMessage.set(error?.message ?? 'Erreur lors de la validation du paiement.');
     }
+  }
+
+  private toBackendMatchId(value: unknown): number | null {
+    const raw = String(value ?? '').trim();
+    if (!raw) return null;
+
+    const parsed = Number(raw);
+    if (!Number.isInteger(parsed) || parsed <= 0) {
+      return null;
+    }
+
+    return parsed;
+  }
+
+  private extractBackendMatchId(reservation: any): number | null {
+    const direct = this.toBackendMatchId(reservation?.backendMatchId);
+    if (direct) return direct;
+
+    return this.toBackendMatchId(reservation?.matchId);
   }
 
   formatDisplayDate(date: string | undefined | null): string {

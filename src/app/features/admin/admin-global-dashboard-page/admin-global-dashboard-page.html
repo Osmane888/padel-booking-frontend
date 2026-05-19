@@ -50,7 +50,7 @@
 
       <div class="section-card">
         <h2 class="section-title">
-          Fermeture hebdomadaire du site
+          Fermeture du site sélectionné
         </h2>
 
         <div class="mt-4">
@@ -84,51 +84,168 @@
           </div>
         </div>
 
-        <div class="mt-6 rounded-2xl bg-gray-50 p-4 text-sm text-gray-600">
-          Les fermetures exceptionnelles par date et les jours fériés globaux seront branchés ensuite.
+        <div class="mt-8 border-t pt-6">
+          <h3 class="text-sm font-extrabold text-gray-900">Fermeture exceptionnelle du site</h3>
+
+          <div class="mt-4">
+            <label class="mb-2 block text-sm font-semibold text-gray-700">Date</label>
+            <app-site-date-picker
+              [siteId]="selectedSiteId() || null"
+              [selectedDate]="selectedClosedDate()"
+              (selectedDateChange)="selectedClosedDate.set($event)">
+            </app-site-date-picker>
+          </div>
+
+          <div class="mt-4">
+            <label class="mb-2 block text-sm font-semibold text-gray-700">Motif</label>
+            <input
+              class="input-field-lg"
+              [ngModel]="closureReason()"
+              (ngModelChange)="closureReason.set($event)"
+              placeholder="Maintenance, tournoi, événement..." />
+          </div>
+
+          <button
+            (click)="addClosedDate()"
+            class="dark-button mt-4">
+            Ajouter la fermeture du site
+          </button>
+
+          <div class="mt-6 space-y-2">
+            <div
+              *ngFor="let closure of siteClosures()"
+              class="flex items-center justify-between rounded-xl bg-gray-50 p-3">
+              <div>
+                <div class="text-sm font-semibold text-gray-900">
+                  {{ formatDisplayDate(closure.startDate) }}
+                  <span *ngIf="closure.endDate !== closure.startDate">
+                    → {{ formatDisplayDate(closure.endDate) }}
+                  </span>
+                </div>
+                <div class="text-xs text-gray-500">
+                  {{ closure.reason || 'Fermeture exceptionnelle' }}
+                </div>
+              </div>
+
+              <button
+                (click)="removeClosedDate(closure.id)"
+                class="text-sm text-red-600">
+                supprimer
+              </button>
+            </div>
+
+            <div
+              *ngIf="siteClosures().length === 0"
+              class="rounded-xl bg-gray-50 p-3 text-sm text-gray-500">
+              Aucune fermeture exceptionnelle du site.
+            </div>
+          </div>
         </div>
       </div>
 
       <div class="section-card">
         <h2 class="section-title">
-          Réservations
+          Fermetures globales
         </h2>
 
+        <p class="mt-2 text-sm text-gray-600">
+          Une fermeture globale s’applique à tous les sites.
+        </p>
+
         <div class="mt-4">
+          <label class="mb-2 block text-sm font-semibold text-gray-700">Date</label>
           <app-site-date-picker
-            [siteId]="selectedSiteId() || null"
-            [selectedDate]="selectedScheduleDate()"
-            (selectedDateChange)="handleScheduleDateChange($event)">
+            [siteId]="null"
+            [selectedDate]="selectedGlobalClosedDate()"
+            (selectedDateChange)="selectedGlobalClosedDate.set($event)">
           </app-site-date-picker>
         </div>
 
-        <div class="mt-6 space-y-3">
+        <div class="mt-4">
+          <label class="mb-2 block text-sm font-semibold text-gray-700">Motif</label>
+          <input
+            class="input-field-lg"
+            [ngModel]="globalClosureReason()"
+            (ngModelChange)="globalClosureReason.set($event)"
+            placeholder="Jour férié, fermeture annuelle, événement..." />
+        </div>
+
+        <button
+          (click)="addGlobalClosedDate()"
+          class="dark-button mt-4">
+          Ajouter la fermeture globale
+        </button>
+
+        <div class="mt-6 space-y-2">
           <div
-            *ngFor="let slot of reservedSlots()"
-            class="rounded-xl border p-4">
-
-            <div class="flex justify-between">
-              <div>
-                <div class="font-bold">
-                  {{ slot.courtName }} • {{ slot.time }}
-                </div>
-
-                <div class="text-xs text-gray-500">
-                  {{ slot.playersCount }}/4 joueurs • {{ slot.visibility }}
-                </div>
+            *ngFor="let closure of globalClosures()"
+            class="flex items-center justify-between rounded-xl bg-gray-50 p-3">
+            <div>
+              <div class="text-sm font-semibold text-gray-900">
+                {{ formatDisplayDate(closure.startDate) }}
+                <span *ngIf="closure.endDate !== closure.startDate">
+                  → {{ formatDisplayDate(closure.endDate) }}
+                </span>
+              </div>
+              <div class="text-xs text-gray-500">
+                {{ closure.reason || 'Fermeture globale' }}
               </div>
             </div>
 
+            <button
+              (click)="removeGlobalClosedDate(closure.id)"
+              class="text-sm text-red-600">
+              supprimer
+            </button>
           </div>
 
           <div
-            *ngIf="reservedSlots().length === 0"
-            class="rounded-xl bg-gray-50 p-4 text-sm text-gray-500">
-            Aucune réservation pour cette date.
+            *ngIf="globalClosures().length === 0"
+            class="rounded-xl bg-gray-50 p-3 text-sm text-gray-500">
+            Aucune fermeture globale enregistrée.
           </div>
         </div>
       </div>
 
+    </div>
+
+    <div class="section-card mt-6">
+      <h2 class="section-title">
+        Réservations
+      </h2>
+
+      <div class="mt-4">
+        <app-site-date-picker
+          [siteId]="selectedSiteId() || null"
+          [selectedDate]="selectedScheduleDate()"
+          (selectedDateChange)="handleScheduleDateChange($event)">
+        </app-site-date-picker>
+      </div>
+
+      <div class="mt-6 space-y-3">
+        <div
+          *ngFor="let slot of reservedSlots()"
+          class="rounded-xl border p-4">
+
+          <div class="flex justify-between">
+            <div>
+              <div class="font-bold">
+                {{ slot.courtName }} • {{ slot.time }}
+              </div>
+
+              <div class="text-xs text-gray-500">
+                {{ slot.playersCount }}/4 joueurs • {{ slot.visibility }}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div
+          *ngIf="reservedSlots().length === 0"
+          class="rounded-xl bg-gray-50 p-4 text-sm text-gray-500">
+          Aucune réservation pour cette date.
+        </div>
+      </div>
     </div>
 
   </div>
