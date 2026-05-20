@@ -10,6 +10,11 @@ import {
   SiteClosureResponseDTO
 } from '../../../core/services/availability-api.service';
 import { StatsApiService, AdminGlobalStatsResponseDTO } from '../../../core/services/stats-api.service';
+import {
+  AdminMonitoringApiService,
+  AdminDebtItemDTO,
+  AdminPenaltyItemDTO,
+} from '../../../core/services/admin-monitoring-api.service';
 import { StatCard } from '../../../shared/components/stat-card/stat-card';
 import { PageHeader } from '../../../shared/components/page-header/page-header';
 import { SiteDatePickerComponent } from '../../../shared/components/site-date-picker/site-date-picker';
@@ -25,6 +30,7 @@ export class AdminGlobalDashboardPage {
   private clubService = inject(ClubService);
   private availabilityApiService = inject(AvailabilityApiService);
   private statsApiService = inject(StatsApiService);
+  private adminMonitoringApiService = inject(AdminMonitoringApiService);
 
   infoMessage = signal('');
   errorMessage = signal('');
@@ -43,6 +49,10 @@ export class AdminGlobalDashboardPage {
   siteClosures = signal<SiteClosureResponseDTO[]>([]);
   globalClosures = signal<GlobalClosureResponseDTO[]>([]);
 
+  monitoringLoading = signal(false);
+  openDebts = signal<AdminDebtItemDTO[]>([]);
+  activePenalties = signal<AdminPenaltyItemDTO[]>([]);
+
   dashboardStats = signal<AdminGlobalStatsResponseDTO>({
     totalRevenue: 0,
     totalMatches: 0,
@@ -57,6 +67,14 @@ export class AdminGlobalDashboardPage {
 
   siteOptions = computed(() => this.clubService.getClubs());
 
+  totalOpenDebtAmount = computed(() =>
+    Number(
+      this.openDebts()
+        .reduce((sum, debt) => sum + Number(debt.amountRemaining || 0), 0)
+        .toFixed(2)
+    )
+  );
+
   weekdayOptions = [
     { value: 0, label: 'Dim' },
     { value: 1, label: 'Lun' },
@@ -70,6 +88,7 @@ export class AdminGlobalDashboardPage {
   constructor() {
     this.loadStats();
     this.loadGlobalClosures();
+    this.loadAdminMonitoring();
 
     effect(() => {
       const sites = this.siteOptions();
@@ -128,6 +147,19 @@ export class AdminGlobalDashboardPage {
   private loadGlobalClosures() {
     this.availabilityApiService.getGlobalClosures().subscribe(results => {
       this.globalClosures.set(results);
+    });
+  }
+
+  loadAdminMonitoring() {
+    this.monitoringLoading.set(true);
+
+    this.adminMonitoringApiService.getAllOpenDebts().subscribe(debts => {
+      this.openDebts.set(debts);
+    });
+
+    this.adminMonitoringApiService.getAllActivePenalties().subscribe(penalties => {
+      this.activePenalties.set(penalties);
+      this.monitoringLoading.set(false);
     });
   }
 
@@ -290,5 +322,39 @@ export class AdminGlobalDashboardPage {
     const [year, month, day] = date.split('-');
     if (!year || !month || !day) return date;
     return `${day}/${month}/${year}`;
+  }
+
+  formatDate(value: string | null | undefined): string {
+    if (!value) return '—';
+
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) {
+      const [year, month, day] = String(value).split('-');
+      if (year && month && day) {
+        return `${day}/${month}/${year}`;
+      }
+      return String(value);
+    }
+
+    return date.toLocaleDateString('fr-BE', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+    });
+  }
+
+  formatDateTime(value: string | null | undefined): string {
+    if (!value) return '—';
+
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return String(value);
+
+    return date.toLocaleString('fr-BE', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
   }
 }

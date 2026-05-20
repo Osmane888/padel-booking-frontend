@@ -1,10 +1,12 @@
-import { Component, computed, inject } from '@angular/core';
+import { Component, computed, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { Router } from '@angular/router';
-import { ReservationService } from '../../../core/services/reservation-service';
 import { UserService } from '../../../core/services/user-service';
-import { ReservationModel } from '../../../models/reservation.model';
-import {getAmountPerPlayer, getPlayersLabel,} from '../../../core/utils/match.utils';
+import {
+  NotificationApiService,
+  NotificationResponseDTO,
+} from '../../../core/services/notification-api.service';
+import { PrivateInvitationApiService } from '../../../core/services/private-invitation-api.service';
 import { EmptyState } from '../../../shared/components/empty-state/empty-state';
 import { PageHeader } from '../../../shared/components/page-header/page-header';
 
@@ -15,50 +17,132 @@ import { PageHeader } from '../../../shared/components/page-header/page-header';
   templateUrl: './invitations-page.html',
 })
 export class InvitationsPage {
-  private reservationService = inject(ReservationService);
   private userService = inject(UserService);
+  private notificationApiService = inject(NotificationApiService);
+  private privateInvitationApiService = inject(PrivateInvitationApiService);
   private router = inject(Router);
 
   currentUser = this.userService.currentUser;
 
-  invitations = computed<ReservationModel[]>(() => {
-    const user = this.currentUser();
-    if (!user) return [];
-
-    return this.reservationService.listInvitationsForUser(user.email, user.matricule);
-  });
+  loading = signal(false);
+  actionLoadingId = signal<number | null>(null);
+  invitations = signal<NotificationResponseDTO[]>([]);
+  errorMessage = signal('');
+  successMessage = signal('');
 
   hasResults = computed(() => this.invitations().length > 0);
 
-  // Methode getPlayersLabel: recupere les donnees necessaires a cette fonctionnalite.
-  getPlayersLabel(reservation: ReservationModel): string {
-    return getPlayersLabel(reservation.players?.length ?? 0);
+  constructor() {
+    this.loadInvitations();
   }
 
-  // Methode getAmountPerPlayer: recupere les donnees necessaires a cette fonctionnalite.
-  getAmountPerPlayer(reservation: ReservationModel): number {
-    return Number((reservation.total || 0).toFixed(2));
+  loadInvitations() {
+    this.errorMessage.set('');
+    this.successMessage.set('');
+
+    const matricule = this.currentUser()?.matricule;
+    if (!matricule) {
+      this.invitations.set([]);
+      return;
+    }
+
+    this.loading.set(true);
+
+    this.notificationApiService.getNotifications(matricule).subscribe(results => {
+      const filtered = results.filter(
+        item => String(item.type || '').trim().toUpperCase() === 'PRIVATE_MATCH_INVITATION'
+      );
+
+      this.invitations.set(filtered);
+      this.loading.set(false);
+    });
   }
 
-  // Methode getMatchTotal: recupere les donnees necessaires a cette fonctionnalite.
-  getMatchTotal(reservation: ReservationModel): number {
-    return Number((((reservation.total || 0) * 4)).toFixed(2));
+  getInvitationStatus(invitation: NotificationResponseDTO): string {
+    return invitation.read ? 'Vue' : 'En attente';
   }
 
-  // Methode getInvitationStatus: recupere les donnees necessaires a cette fonctionnalite.
-  getInvitationStatus(reservation: ReservationModel): 'PENDING' | 'ACCEPTED' {
-    const user = this.currentUser();
-    if (!user) return 'PENDING';
+  formatDateTime(value: string | null | undefined): string {
+    if (!value) return '—';
 
-    return this.reservationService.getInvitationStatus(reservation, user.email, user.matricule);
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return String(value);
+
+    return date.toLocaleString('fr-BE', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
   }
 
-  // Methode navigateToMatchDetail: gere la navigation vers l ecran approprie.
-  navigateToMatchDetail(reservation: ReservationModel) {
-    this.router.navigate(['/match', reservation.id]);
+  navigateToMatchDetail(invitation: NotificationResponseDTO) {
+    if (!invitation.matchId) {
+      this.errorMessage.set('Détail du match introuvable.');
+      this.successMessage.set('');
+      return;
+    }
+
+    const matricule = this.currentUser()?.matricule;
+    if (matricule && !invitation.read) {
+      this.notificationApiService.markAsRead(invitation.id, matricule).subscribe(marked => {
+        if (marked) {
+          this.invitations.update(items =>
+            items.map(item => item.id === invitation.id ? marked : item)
+          );
+        }
+      });
+    }
+
+    this.router.navigate(['/match', invitation.matchId]);
   }
 
-  // Methode navigateToProfile: gere la navigation vers l ecran approprie.
+  acceptInvitationAndGoToPayment(invitation: NotificationResponseDTO) {
+    const matricule = this.currentUser()?.matricule;
+    const matchId = invitation.matchId ?? 0;
+
+    if (!matricule || !matchId) {
+      this.errorMessage.set('Invitation invalide.');
+      this.successMessage.set('');
+      return;
+    }
+
+    this.errorMessage.set('');
+    this.successMessage.set('');
+    this.actionLoadingId.set(invitation.id);
+
+    this.privateInvitationApiService.acceptInvitation(matchId, matricule).subscribe(result => {
+      this.actionLoadingId.set(null);
+
+      if (!result) {
+        this.errorMessage.set('Impossible d’accepter cette invitation.');
+        return;
+      }
+
+      if (!invitation.read) {
+        this.notificationApiService.markAsRead(invitation.id, matricule).subscribe(marked => {
+          if (marked) {
+            this.invitations.update(items =>
+              items.map(item => item.id === invitation.id ? marked : item)
+            );
+          }
+        });
+      }
+
+      this.successMessage.set('Invitation acceptée. Redirection vers le paiement...');
+
+      this.router.navigate(['/payment'], {
+        queryParams: {
+          mode: 'JOIN_PRIVATE_INVITE',
+          matchId: result.matchId,
+          matchParticipantId: result.matchParticipantId,
+          total: result.amount,
+        },
+      });
+    });
+  }
+
   navigateToProfile() {
     this.router.navigate(['/user']);
   }

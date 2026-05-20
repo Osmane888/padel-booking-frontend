@@ -2,13 +2,14 @@ import { Component, computed, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
-import { ReservationService } from '../../../core/services/reservation-service';
 import { UserService } from '../../../core/services/user-service';
-import { ReservationModel } from '../../../models/reservation.model';
+import {
+  MyReservationsApiService,
+  MyReservationViewModel,
+} from '../../../core/services/my-reservations-api.service';
 import { getPlayersLabel, isMatchPast } from '../../../core/utils/match.utils';
 import { EmptyState } from '../../../shared/components/empty-state/empty-state';
 import { PageHeader } from '../../../shared/components/page-header/page-header';
-import { PrivateInvitationApiService } from '../../../core/services/private-invitation-api.service';
 
 type ReservationTab = 'ALL' | 'UPCOMING' | 'PAST' | 'CANCELED';
 type ReservationSort = 'RECENT' | 'OLD';
@@ -40,10 +41,9 @@ type ReservationFilter =
   templateUrl: './my-reservations-page.html',
 })
 export class MyReservationsPage {
-  private reservationService = inject(ReservationService);
+  private myReservationsApiService = inject(MyReservationsApiService);
   private userService = inject(UserService);
   private router = inject(Router);
-  private privateInvitationApiService = inject(PrivateInvitationApiService);
 
   currentUser = this.userService.currentUser;
 
@@ -54,21 +54,19 @@ export class MyReservationsPage {
 
   errorMessage = signal('');
   successMessage = signal('');
+  loading = signal(false);
+  actionLoadingId = signal<number | null>(null);
 
   isInviteModalOpen = signal(false);
-  selectedReservationId = signal('');
+  selectedReservationId = signal<number | null>(null);
 
   inviteEmail1 = '';
   inviteEmail2 = '';
   inviteEmail3 = '';
 
-  rawReservations = computed<ReservationModel[]>(() => {
-    const user = this.currentUser();
-    if (!user) return [];
-    return this.reservationService.listByUser(user.matricule);
-  });
+  rawReservations = signal<MyReservationViewModel[]>([]);
 
-  reservations = computed<ReservationModel[]>(() => {
+  reservations = computed<MyReservationViewModel[]>(() => {
     let items = [...this.rawReservations()];
 
     const tab = this.selectedTab();
@@ -122,7 +120,7 @@ export class MyReservationsPage {
     return items;
   });
 
-  nextReservation = computed<ReservationModel | null>(() => {
+  nextReservation = computed<MyReservationViewModel | null>(() => {
     const upcoming = this.rawReservations()
       .filter(item => item.status === 'CONFIRMED' && !this.isReservationPast(item))
       .sort((a, b) => (a.date + a.time > b.date + b.time ? 1 : -1));
@@ -131,6 +129,27 @@ export class MyReservationsPage {
   });
 
   hasResults = computed(() => this.reservations().length > 0);
+
+  constructor() {
+    this.loadReservations();
+  }
+
+  loadReservations() {
+    const user = this.currentUser();
+    if (!user?.matricule) {
+      this.rawReservations.set([]);
+      return;
+    }
+
+    this.loading.set(true);
+    this.errorMessage.set('');
+    this.successMessage.set('');
+
+    this.myReservationsApiService.getMyReservations(user.matricule).subscribe(results => {
+      this.rawReservations.set(results);
+      this.loading.set(false);
+    });
+  }
 
   setSelectedTab(tab: ReservationTab) {
     this.selectedTab.set(tab);
@@ -155,10 +174,54 @@ export class MyReservationsPage {
     this.selectedTab.set('ALL');
   }
 
-  cancelReservation(id: string) {
-    this.reservationService.cancel(id);
-    this.successMessage.set('Réservation annulée.');
+  canCancel(reservation: MyReservationViewModel): boolean {
+    return reservation.status === 'CONFIRMED' && !this.isReservationPast(reservation);
+  }
+
+  cancelReservation(reservationId: string) {
+    const reservation = this.rawReservations().find(item => item.id === reservationId);
+    const user = this.currentUser();
+
+    if (!reservation?.backendMatchId) {
+      this.errorMessage.set('Réservation introuvable.');
+      this.successMessage.set('');
+      return;
+    }
+
+    if (!user?.matricule) {
+      this.errorMessage.set('Utilisateur introuvable.');
+      this.successMessage.set('');
+      return;
+    }
+
+    if (!this.canCancel(reservation)) {
+      this.errorMessage.set('Cette réservation ne peut plus être annulée.');
+      this.successMessage.set('');
+      return;
+    }
+
     this.errorMessage.set('');
+    this.successMessage.set('');
+    this.actionLoadingId.set(reservation.backendMatchId);
+
+    this.myReservationsApiService
+      .cancelReservation(reservation.backendMatchId, user.matricule)
+      .subscribe(result => {
+        this.actionLoadingId.set(null);
+
+        if (!result) {
+          this.errorMessage.set('Impossible d’annuler cette réservation pour le moment.');
+          return;
+        }
+
+        this.rawReservations.update(items =>
+          items.map(item =>
+            item.backendMatchId === reservation.backendMatchId ? result : item
+          )
+        );
+
+        this.successMessage.set('Réservation annulée.');
+      });
   }
 
   downloadQrCode(_id: string) {
@@ -173,43 +236,38 @@ export class MyReservationsPage {
     this.router.navigate(['/home']);
   }
 
-  navigateToMatchDetail(reservation: ReservationModel) {
-    this.errorMessage.set('');
-    this.successMessage.set('');
-
-    const backendMatchId = this.extractBackendMatchId(reservation);
-
-    if (!backendMatchId) {
-      this.errorMessage.set('Le détail backend n’est pas encore disponible pour cette réservation.');
+  navigateToMatchDetail(reservation: MyReservationViewModel) {
+    if (!reservation.backendMatchId) {
+      this.errorMessage.set('Détail backend indisponible pour ce match.');
       return;
     }
 
-    this.router.navigate(['/match', backendMatchId]);
+    this.router.navigate(['/match', reservation.backendMatchId]);
   }
 
-  navigateToNewReservation(reservation: ReservationModel) {
+  navigateToNewReservation(reservation: MyReservationViewModel) {
     this.router.navigate(['/home'], {
       queryParams: { clubName: reservation.clubName },
     });
   }
 
-  isOrganizer(reservation: ReservationModel): boolean {
+  isOrganizer(reservation: MyReservationViewModel): boolean {
     const user = this.currentUser();
     if (!user) return false;
 
     return (reservation.organizerMatricule || '').trim() === (user.matricule || '').trim();
   }
 
-  canInvitePlayers(reservation: ReservationModel): boolean {
+  canInvitePlayers(reservation: MyReservationViewModel): boolean {
     return reservation.status === 'CONFIRMED'
       && reservation.visibility === 'PRIVATE'
       && this.isOrganizer(reservation);
   }
 
-  openInviteModal(reservation: ReservationModel) {
+  openInviteModal(reservation: MyReservationViewModel) {
     this.errorMessage.set('');
     this.successMessage.set('');
-    this.selectedReservationId.set(reservation.id);
+    this.selectedReservationId.set(reservation.backendMatchId);
     this.inviteEmail1 = '';
     this.inviteEmail2 = '';
     this.inviteEmail3 = '';
@@ -224,23 +282,11 @@ export class MyReservationsPage {
     this.errorMessage.set('');
     this.successMessage.set('');
 
-    const reservationId = this.selectedReservationId();
+    const matchId = this.selectedReservationId();
     const currentUser = this.currentUser();
 
-    if (!reservationId) {
-      this.errorMessage.set('Réservation introuvable.');
-      return;
-    }
-
-    const reservation = this.rawReservations().find(item => item.id === reservationId);
-    if (!reservation) {
-      this.errorMessage.set('Réservation introuvable.');
-      return;
-    }
-
-    const backendMatchId = this.extractBackendMatchId(reservation);
-    if (!backendMatchId) {
-      this.errorMessage.set('Le match backend n’est pas encore disponible pour cette réservation.');
+    if (!matchId) {
+      this.errorMessage.set('Match introuvable.');
       return;
     }
 
@@ -273,28 +319,15 @@ export class MyReservationsPage {
       duplicates.add(email);
     }
 
-    if (currentUser.email) {
-      const myEmail = String(currentUser.email).trim().toLowerCase();
-      if (emails.includes(myEmail)) {
-        this.errorMessage.set('Tu ne peux pas t’inviter toi-même.');
-        return;
-      }
-    }
-
-    this.privateInvitationApiService
-      .sendInvitations(backendMatchId, currentUser.matricule, emails)
-      .subscribe(result => {
-        if (!result) {
-          this.errorMessage.set('Impossible d’envoyer les invitations.');
+    this.myReservationsApiService
+      .sendPrivateInvitations(matchId, currentUser.matricule, emails)
+      .subscribe(ok => {
+        if (!ok) {
+          this.errorMessage.set('Erreur lors de l’envoi des invitations.');
           return;
         }
 
-        this.reservationService.inviteByEmails(reservationId, result.invitedEmails);
-
-        this.successMessage.set(
-          `${result.invitationsCreated} invitation(s) envoyée(s).`
-        );
-
+        this.successMessage.set('Invitations envoyées.');
         this.isInviteModalOpen.set(false);
         this.inviteEmail1 = '';
         this.inviteEmail2 = '';
@@ -306,11 +339,11 @@ export class MyReservationsPage {
     return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
   }
 
-  getPlayersLabel(reservation: ReservationModel): string {
-    return getPlayersLabel(reservation.players?.length ?? 0);
+  getPlayersLabel(reservation: MyReservationViewModel): string {
+    return getPlayersLabel(reservation.playersCount ?? 0);
   }
 
-  getVisibilityLabel(reservation: ReservationModel): string {
+  getVisibilityLabel(reservation: MyReservationViewModel): string {
     return reservation.visibility === 'PRIVATE' ? 'Privé' : 'Public';
   }
 
@@ -321,30 +354,11 @@ export class MyReservationsPage {
     return `${day}/${month}/${year}`;
   }
 
-  getAmountPerPlayer(reservation: ReservationModel): number {
+  getAmountPerPlayer(reservation: MyReservationViewModel): number {
     return Number((reservation.total || 0).toFixed(2));
   }
 
-  isReservationPast(reservation: ReservationModel): boolean {
+  isReservationPast(reservation: MyReservationViewModel): boolean {
     return isMatchPast(reservation.date, reservation.time);
-  }
-
-  private toBackendMatchId(value: unknown): number | null {
-    const raw = String(value ?? '').trim();
-    if (!raw) return null;
-
-    const parsed = Number(raw);
-    if (!Number.isInteger(parsed) || parsed <= 0) {
-      return null;
-    }
-
-    return parsed;
-  }
-
-  private extractBackendMatchId(reservation: any): number | null {
-    const direct = this.toBackendMatchId(reservation?.backendMatchId);
-    if (direct) return direct;
-
-    return this.toBackendMatchId(reservation?.matchId);
   }
 }

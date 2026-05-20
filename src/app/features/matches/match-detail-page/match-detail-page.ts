@@ -13,8 +13,11 @@ import { UserService } from '../../../core/services/user-service';
 import { PrivateInvitationApiService } from '../../../core/services/private-invitation-api.service';
 
 type MatchDetailPlayer = {
+  matchParticipantId: number | null;
   matricule: string;
   paid: boolean;
+  status: string | null;
+  amountDue: number;
 };
 
 type MatchDetailViewModel = {
@@ -89,15 +92,36 @@ export class MatchDetailPage {
 
   outstandingDebt = computed(() => 0);
 
+  currentParticipant = computed<MatchDetailPlayer | null>(() => {
+    const user = this.currentUser();
+    const match = this.match();
+
+    if (!user || !match) return null;
+
+    return match.players.find(player => player.matricule === user.matricule) ?? null;
+  });
+
   participationInfoMessage = computed<string>(() => {
     const match = this.match();
     const user = this.currentUser();
+    const participant = this.currentParticipant();
 
     if (!match || !user) return '';
 
-    const currentPlayer = match.players.find(player => player.matricule === user.matricule);
-    if (currentPlayer?.paid) {
+    if (match.organizerMatricule === user.matricule) {
+      return '';
+    }
+
+    if (!participant) {
+      return '';
+    }
+
+    if (participant.paid) {
       return 'Tu participes déjà à ce match.';
+    }
+
+    if (participant.status === 'PENDING_PAYMENT') {
+      return 'Ta place est réservée. Il reste le paiement à finaliser.';
     }
 
     return '';
@@ -123,6 +147,12 @@ export class MatchDetailPage {
   }
 
   getDisplayedAmountToPay(): number {
+    const participant = this.currentParticipant();
+
+    if (participant && participant.amountDue > 0) {
+      return Number(participant.amountDue.toFixed(2));
+    }
+
     return Number((this.match()?.total ?? 0).toFixed(2));
   }
 
@@ -144,13 +174,14 @@ export class MatchDetailPage {
   canPayPrivateSeat(): boolean {
     const match = this.match();
     const user = this.currentUser();
+    const participant = this.currentParticipant();
 
     if (!match || !user) return false;
     if (match.visibility !== 'PRIVATE') return false;
     if (match.organizerMatricule === user.matricule) return false;
+    if (!participant) return false;
 
-    const currentPlayer = match.players.find(player => player.matricule === user.matricule);
-    return !currentPlayer?.paid;
+    return !participant.paid;
   }
 
   canInvitePlayers(): boolean {
@@ -202,12 +233,40 @@ export class MatchDetailPage {
   payPrivateInvitationSeat() {
     const match = this.match();
     const user = this.currentUser();
+    const participant = this.currentParticipant();
 
     this.errorMessage.set('');
     this.successMessage.set('');
 
     if (!match || !user) {
       this.errorMessage.set('Utilisateur ou match introuvable.');
+      return;
+    }
+
+    if (!participant) {
+      this.errorMessage.set('Participation introuvable pour cette invitation.');
+      return;
+    }
+
+    if (
+      participant.matchParticipantId &&
+      participant.status === 'PENDING_PAYMENT'
+    ) {
+      this.router.navigate(['/payment'], {
+        queryParams: {
+          clubName: match.clubName,
+          courtName: match.courtName,
+          siteName: match.siteName,
+          date: match.date,
+          time: match.time,
+          total: participant.amountDue,
+          visibility: match.visibility,
+          mode: 'JOIN_PRIVATE_INVITE',
+          matchId: match.id,
+          matchParticipantId: participant.matchParticipantId,
+          organizerMatricule: match.organizerMatricule,
+        },
+      });
       return;
     }
 
@@ -299,12 +358,18 @@ export class MatchDetailPage {
 
     const players: MatchDetailPlayer[] = [
       {
+        matchParticipantId: null,
         matricule: match.organizerMatricule || '—',
         paid: true,
+        status: 'CONFIRMED',
+        amountDue: 0,
       },
       ...(match.participants || []).map(participant => ({
+        matchParticipantId: participant.matchParticipantId ?? null,
         matricule: participant.matricule || '—',
         paid: Boolean(participant.paid),
+        status: participant.status ?? null,
+        amountDue: Number(participant.amountDue ?? 0),
       })),
     ];
 
@@ -321,7 +386,7 @@ export class MatchDetailPage {
       organizerFullName: match.organizerFullName || '—',
       date,
       time,
-      visibility: (String(match.visibility || 'PUBLIC').toUpperCase() === 'PRIVATE' ? 'PRIVATE' : 'PUBLIC'),
+      visibility: String(match.visibility || 'PUBLIC').toUpperCase() === 'PRIVATE' ? 'PRIVATE' : 'PUBLIC',
       status: match.status || '',
       total: perPlayer,
       totalPrice,

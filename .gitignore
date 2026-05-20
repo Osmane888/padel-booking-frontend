@@ -50,3 +50,9 @@ node_modules/
 .idea/
 *.iml
 dist/
+
+*.zip
+node_modules/
+dist/.angular/
+coverage/
+

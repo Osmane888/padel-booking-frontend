@@ -1,13 +1,16 @@
 import { Component, computed, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { ActivatedRoute, Router } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { switchMap } from 'rxjs/operators';
 import { of } from 'rxjs';
-import { ReservationService } from '../../../core/services/reservation-service';
 import { UserService } from '../../../core/services/user-service';
 import { PaymentApiService } from '../../../core/services/payment-api.service';
 import { MatchApiService } from '../../../core/services/match-api.service';
+import {
+  DebtApiService,
+  MemberDebtResponseDTO,
+} from '../../../core/services/debt-api.service';
 import { formatDisplayDate } from '../../../core/utils/date.utils';
 
 type MatchVisibility = 'PUBLIC' | 'PRIVATE';
@@ -15,22 +18,23 @@ type MatchVisibility = 'PUBLIC' | 'PRIVATE';
 @Component({
   selector: 'app-payment-page',
   standalone: true,
-  imports: [CommonModule, ReactiveFormsModule],
+  imports: [CommonModule, ReactiveFormsModule, RouterLink],
   templateUrl: './payment-page.html',
 })
 export class PaymentPage {
   private formBuilder = inject(FormBuilder);
   private route = inject(ActivatedRoute);
   private router = inject(Router);
-  private reservationService = inject(ReservationService);
   private userService = inject(UserService);
   private paymentApiService = inject(PaymentApiService);
   private matchApiService = inject(MatchApiService);
+  private debtApiService = inject(DebtApiService);
 
   currentUser = this.userService.currentUser;
 
   paymentError = signal('');
   isSubmitting = signal(false);
+  memberDebts = signal<MemberDebtResponseDTO[]>([]);
 
   clubId = computed(() => Number(this.route.snapshot.queryParamMap.get('clubId') ?? 0));
   courtId = computed(() => Number(this.route.snapshot.queryParamMap.get('courtId') ?? 0));
@@ -40,7 +44,6 @@ export class PaymentPage {
   time = computed(() => this.route.snapshot.queryParamMap.get('time') ?? '—');
   date = computed(() => this.route.snapshot.queryParamMap.get('date') ?? '');
   siteName = computed(() => this.route.snapshot.queryParamMap.get('siteName') ?? '');
-  organizerMatricule = computed(() => this.route.snapshot.queryParamMap.get('organizerMatricule') ?? '');
 
   baseTotal = computed(() => Number(this.route.snapshot.queryParamMap.get('total') ?? 0));
 
@@ -56,20 +59,24 @@ export class PaymentPage {
   matchId = computed(() => this.route.snapshot.queryParamMap.get('matchId') ?? '');
   matchParticipantId = computed(() => Number(this.route.snapshot.queryParamMap.get('matchParticipantId') ?? 0));
 
-  outstandingDebt = computed(() => {
-    const user = this.currentUser();
-    if (!user) return 0;
+  openOrganizerDebts = computed(() =>
+    this.memberDebts().filter(debt =>
+      String(debt.status || '').toUpperCase() === 'OPEN' &&
+      String(debt.debtType || '').toUpperCase() === 'ORGANIZER_BALANCE'
+    )
+  );
 
-    if (this.paymentMode() !== 'CREATE_MATCH') {
-      return 0;
-    }
+  openOrganizerDebtAmount = computed(() =>
+    Number(
+      this.openOrganizerDebts()
+        .reduce((sum, debt) => sum + Number(debt.amountRemaining || 0), 0)
+        .toFixed(2)
+    )
+  );
 
-    return this.reservationService.getOrganizerOutstandingDebt(user.matricule);
-  });
+  hasOpenOrganizerDebt = computed(() => this.openOrganizerDebtAmount() > 0);
 
-  total = computed(() => {
-    return Number((this.baseTotal() + this.outstandingDebt()).toFixed(2));
-  });
+  total = computed(() => Number(this.baseTotal().toFixed(2)));
 
   paymentForm = this.formBuilder.nonNullable.group({
     cardHolder: ['', [Validators.required, Validators.minLength(2)]],
@@ -77,6 +84,22 @@ export class PaymentPage {
     expirationDate: ['', [Validators.required, Validators.pattern(/^(0[1-9]|1[0-2])\/\d{2}$/)]],
     cvc: ['', [Validators.required, Validators.pattern(/^\d{3}$/)]],
   });
+
+  constructor() {
+    this.loadMemberDebts();
+  }
+
+  private loadMemberDebts() {
+    const user = this.currentUser();
+    if (!user?.matricule) {
+      this.memberDebts.set([]);
+      return;
+    }
+
+    this.debtApiService.getDebtsByMember(user.matricule).subscribe(results => {
+      this.memberDebts.set(results);
+    });
+  }
 
   formatDisplayDate(date: string | undefined | null): string {
     return formatDisplayDate(date);
@@ -119,13 +142,11 @@ export class PaymentPage {
 
     this.paymentError.set('');
 
-    if (this.paymentMode() === 'JOIN_PUBLIC') {
-      this.submitParticipationPayment('JOIN_PUBLIC');
-      return;
-    }
-
-    if (this.paymentMode() === 'JOIN_PRIVATE_INVITE') {
-      this.submitParticipationPayment('JOIN_PRIVATE_INVITE');
+    if (
+      this.paymentMode() === 'JOIN_PUBLIC' ||
+      this.paymentMode() === 'JOIN_PRIVATE_INVITE'
+    ) {
+      this.submitParticipationPayment();
       return;
     }
 
@@ -141,19 +162,14 @@ export class PaymentPage {
         time: this.time(),
         date: this.date(),
         siteName: this.siteName(),
-        organizerMatricule: this.organizerMatricule(),
-
         total: this.total(),
         baseTotal: this.baseTotal(),
-        outstandingDebt: this.outstandingDebt(),
-
+        outstandingDebt: this.openOrganizerDebtAmount(),
         visibility: this.visibility(),
         invitedMatricules: this.invitedMatricules(),
         invitedEmails: this.invitedEmails(),
-
         mode: this.paymentMode(),
         matchId: this.matchId(),
-        matchParticipantId: this.matchParticipantId(),
       },
     });
   }
@@ -166,6 +182,13 @@ export class PaymentPage {
 
     if (!user) {
       this.paymentError.set('Utilisateur introuvable.');
+      return;
+    }
+
+    if (this.hasOpenOrganizerDebt()) {
+      this.paymentError.set(
+        `Tu as encore €${this.openOrganizerDebtAmount()} de dette organisateur. Règle-la d’abord dans "Mes dettes".`
+      );
       return;
     }
 
@@ -198,16 +221,12 @@ export class PaymentPage {
           time: this.time(),
           date: this.date(),
           siteName: this.siteName(),
-          organizerMatricule: user.matricule,
-
           total: this.total(),
           baseTotal: this.baseTotal(),
-          outstandingDebt: this.outstandingDebt(),
-
+          outstandingDebt: this.openOrganizerDebtAmount(),
           visibility: this.visibility(),
           invitedMatricules: this.invitedMatricules(),
           invitedEmails: this.invitedEmails(),
-
           mode: this.paymentMode(),
           matchId: createdMatch.id,
         },
@@ -215,7 +234,7 @@ export class PaymentPage {
     });
   }
 
-  private submitParticipationPayment(mode: 'JOIN_PUBLIC' | 'JOIN_PRIVATE_INVITE') {
+  private submitParticipationPayment() {
     const matchParticipantId = this.matchParticipantId();
     const amount = this.total();
 
@@ -255,17 +274,13 @@ export class PaymentPage {
           time: this.time(),
           date: this.date(),
           siteName: this.siteName(),
-          organizerMatricule: this.organizerMatricule(),
-
           total: this.total(),
           baseTotal: this.baseTotal(),
-          outstandingDebt: this.outstandingDebt(),
-
+          outstandingDebt: this.openOrganizerDebtAmount(),
           visibility: this.visibility(),
           invitedMatricules: this.invitedMatricules(),
           invitedEmails: this.invitedEmails(),
-
-          mode,
+          mode: this.paymentMode(),
           matchId: this.matchId(),
           matchParticipantId: this.matchParticipantId(),
           paymentId: paidPayment.id,
@@ -290,6 +305,10 @@ export class PaymentPage {
       return;
     }
 
-    this.router.navigate(['/reservation'], { queryParamsHandling: 'preserve' });
+    this.router.navigate(['/my-reservations']);
+  }
+
+  goToDebts() {
+    this.router.navigate(['/debts']);
   }
 }

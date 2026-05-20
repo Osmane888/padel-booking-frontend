@@ -78,6 +78,13 @@
             </a>
 
             <a
+              [routerLink]="routes.debts"
+              class="rounded-xl border bg-white px-3 py-2 text-xs font-semibold hover:bg-gray-50"
+            >
+              Mes dettes
+            </a>
+
+            <a
               *ngIf="me()?.role === 'AdminGlobal'"
               [routerLink]="routes.adminGlobal"
               class="rounded-xl bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800"
@@ -157,6 +164,13 @@
           </span>
         </a>
 
+        <a
+          [routerLink]="routes.debts"
+          (click)="closeMobile()"
+          class="rounded-xl border bg-white px-3 py-2 text-center text-xs font-semibold hover:bg-gray-50">
+          Mes dettes
+        </a>
+
         <button
           (click)="logout()"
           class="rounded-xl border bg-white px-3 py-2 text-center text-xs font-semibold hover:bg-gray-50">
@@ -206,6 +220,12 @@
         (click)="closeMobile()"
         class="rounded-xl px-3 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-50">
         Matches publics
+      </a>
+      <a
+        [routerLink]="routes.debts"
+        (click)="closeMobile()"
+        class="rounded-xl px-3 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-50">
+        Mes dettes
       </a>
     </nav>
 

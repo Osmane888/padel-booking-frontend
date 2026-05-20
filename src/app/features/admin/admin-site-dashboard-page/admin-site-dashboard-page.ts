@@ -10,6 +10,11 @@ import {
 } from '../../../core/services/availability-api.service';
 import { StatsApiService, AdminSiteStatsResponseDTO } from '../../../core/services/stats-api.service';
 import { UserService } from '../../../core/services/user-service';
+import {
+  AdminMonitoringApiService,
+  AdminDebtItemDTO,
+  AdminPenaltyItemDTO,
+} from '../../../core/services/admin-monitoring-api.service';
 import { StatCard } from '../../../shared/components/stat-card/stat-card';
 import { PageHeader } from '../../../shared/components/page-header/page-header';
 import { SiteDatePickerComponent } from '../../../shared/components/site-date-picker/site-date-picker';
@@ -26,6 +31,7 @@ export class AdminSiteDashboardPage {
   private clubService = inject(ClubService);
   private availabilityApiService = inject(AvailabilityApiService);
   private statsApiService = inject(StatsApiService);
+  private adminMonitoringApiService = inject(AdminMonitoringApiService);
 
   currentUser = this.userService.currentUser;
 
@@ -40,6 +46,10 @@ export class AdminSiteDashboardPage {
   reservedSlots = signal<AdminReservedSlotResponseDTO[]>([]);
   siteClosures = signal<SiteClosureResponseDTO[]>([]);
 
+  monitoringLoading = signal(false);
+  openDebts = signal<AdminDebtItemDTO[]>([]);
+  activePenalties = signal<AdminPenaltyItemDTO[]>([]);
+
   dashboardStats = signal<AdminSiteStatsResponseDTO>({
     siteId: 0,
     siteName: '',
@@ -52,6 +62,14 @@ export class AdminSiteDashboardPage {
     totalSiteAdmins: 0,
     byCourt: [],
   });
+
+  totalOpenDebtAmount = computed(() =>
+    Number(
+      this.openDebts()
+        .reduce((sum, debt) => sum + Number(debt.amountRemaining || 0), 0)
+        .toFixed(2)
+    )
+  );
 
   weekdayOptions = [
     { value: 0, label: 'Dim' },
@@ -98,10 +116,13 @@ export class AdminSiteDashboardPage {
       if (!siteId) {
         this.closedWeekdays.set([]);
         this.siteClosures.set([]);
+        this.openDebts.set([]);
+        this.activePenalties.set([]);
         return;
       }
 
       this.loadStats(siteId);
+      this.loadSiteMonitoring(siteId);
 
       this.availabilityApiService.getWeeklyClosures(siteId).subscribe(response => {
         this.closedWeekdays.set(response?.weekdays ?? []);
@@ -136,6 +157,19 @@ export class AdminSiteDashboardPage {
   private loadSiteClosures(siteId: number) {
     this.availabilityApiService.getSiteClosures(siteId).subscribe(results => {
       this.siteClosures.set(results);
+    });
+  }
+
+  private loadSiteMonitoring(siteId: number) {
+    this.monitoringLoading.set(true);
+
+    this.adminMonitoringApiService.getOpenDebtsBySite(siteId).subscribe(debts => {
+      this.openDebts.set(debts);
+    });
+
+    this.adminMonitoringApiService.getActivePenaltiesBySite(siteId).subscribe(penalties => {
+      this.activePenalties.set(penalties);
+      this.monitoringLoading.set(false);
     });
   }
 
@@ -243,5 +277,39 @@ export class AdminSiteDashboardPage {
     const [year, month, day] = date.split('-');
     if (!year || !month || !day) return date;
     return `${day}/${month}/${year}`;
+  }
+
+  formatDate(value: string | null | undefined): string {
+    if (!value) return '—';
+
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) {
+      const [year, month, day] = String(value).split('-');
+      if (year && month && day) {
+        return `${day}/${month}/${year}`;
+      }
+      return String(value);
+    }
+
+    return date.toLocaleDateString('fr-BE', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+    });
+  }
+
+  formatDateTime(value: string | null | undefined): string {
+    if (!value) return '—';
+
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return String(value);
+
+    return date.toLocaleString('fr-BE', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
   }
 }

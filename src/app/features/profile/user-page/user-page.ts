@@ -1,104 +1,134 @@
-import { Component, computed, inject } from '@angular/core';
+import { Component, computed, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { Router, RouterLink } from '@angular/router';
+
 import { UserService } from '../../../core/services/user-service';
-import { NotificationService } from '../../../core/services/notification-service';
-import { ReservationService } from '../../../core/services/reservation-service';
-import { PageHeader } from '../../../shared/components/page-header/page-header';
-import { ReservationModel } from '../../../models/reservation.model';
-import { getRoleLabel } from '../../../core/utils/user.utils';
+import {
+  DebtApiService,
+  MemberDebtResponseDTO,
+} from '../../../core/services/debt-api.service';
+import {
+  PenaltyApiService,
+  BookingPenaltyResponseDTO,
+} from '../../../core/services/penalty-api.service';
 
 @Component({
-  selector: 'app-user-page',
+  selector: 'app-profile-page',
   standalone: true,
-  imports: [CommonModule, RouterLink, PageHeader],
+  imports: [CommonModule, RouterLink],
   templateUrl: './user-page.html',
 })
 export class ProfilePage {
   private userService = inject(UserService);
-  private notificationService = inject(NotificationService);
-  private reservationService = inject(ReservationService);
+  private debtApiService = inject(DebtApiService);
+  private penaltyApiService = inject(PenaltyApiService);
   private router = inject(Router);
 
-  currentUser = this.userService.currentUser;
+  me = this.userService.currentUser;
 
-  // Signal derive: nombre de notifications non lues pour l utilisateur connecte.
-  unreadNotificationsCount = computed(() => {
-    const user = this.currentUser();
-    if (!user) return 0;
+  loading = signal(false);
+  debts = signal<MemberDebtResponseDTO[]>([]);
+  penalties = signal<BookingPenaltyResponseDTO[]>([]);
+  errorMessage = signal('');
 
-    return this.notificationService.unreadCountForUser(user.email, user.matricule);
-  });
+  openDebts = computed(() =>
+    this.debts().filter(debt => String(debt.status || '').toUpperCase() === 'OPEN')
+  );
 
-  // Signal derive: reservations confirmees de l utilisateur (source reactive du profil).
-  userReservations = computed<ReservationModel[]>(() => {
-    const user = this.currentUser();
-    if (!user) return [];
+  paidDebts = computed(() =>
+    this.debts().filter(debt => String(debt.status || '').toUpperCase() === 'PAID')
+  );
 
-    return this.reservationService
-      .listByUser(user.matricule)
-      .filter(reservation => reservation.status === 'CONFIRMED');
-  });
+  activePenalties = computed(() =>
+    this.penalties().filter(penalty => penalty.active)
+  );
 
-  // Signal derive: total de reservations confirmees.
-  reservationsCount = computed(() => this.userReservations().length);
+  totalOpenDebtAmount = computed(() =>
+    Number(
+      this.openDebts()
+        .reduce((sum, debt) => sum + Number(debt.amountRemaining || 0), 0)
+        .toFixed(2)
+    )
+  );
 
-  // Signal derive: estimation des heures jouees (1h30 par reservation).
-  hoursPlayed = computed(() => {
-    return Number((this.userReservations().length * 1.5).toFixed(1));
-  });
+  hasBlockingStatus = computed(() =>
+    this.openDebts().length > 0 || this.activePenalties().length > 0
+  );
 
-  // Signal derive: nombre de clubs differents deja visites.
-  visitedClubsCount = computed(() => {
-    const clubs = this.userReservations()
-      .map(reservation => String(reservation.clubName || '').trim())
-      .filter(Boolean);
-
-    return new Set(clubs).size;
-  });
-
-  // Signal derive: dette organisateur encore due par l utilisateur courant.
-  outstandingDebt = computed(() => {
-    const user = this.currentUser();
-    if (!user) return 0;
-
-    return this.reservationService.getOrganizerOutstandingDebt(user.matricule);
-  });
-
-  // Methode getInitials: recupere les donnees necessaires a cette fonctionnalite.
-  getInitials(): string {
-    const user = this.currentUser();
-    if (!user) return '?';
-
-    const firstName = String(user.firstName || '').trim();
-    const lastName = String(user.lastName || '').trim();
-
-    return `${firstName.charAt(0)}${lastName.charAt(0)}`.toUpperCase() || '?';
+  constructor() {
+    this.loadBackendProfileData();
   }
 
-  // Methode getRoleLabel: recupere les donnees necessaires a cette fonctionnalite.
-  getRoleLabel(): string {
-    return getRoleLabel(this.currentUser()?.role);
+  loadBackendProfileData() {
+    this.errorMessage.set('');
+
+    const user = this.me();
+    if (!user?.matricule) {
+      this.debts.set([]);
+      this.penalties.set([]);
+      return;
+    }
+
+    this.loading.set(true);
+
+    this.debtApiService.getDebtsByMember(user.matricule).subscribe({
+      next: results => {
+        this.debts.set(results);
+      },
+      error: () => {
+        this.errorMessage.set('Impossible de charger les dettes.');
+      },
+    });
+
+    this.penaltyApiService.getPenaltiesByMember(user.matricule).subscribe({
+      next: results => {
+        this.penalties.set(results);
+        this.loading.set(false);
+      },
+      error: () => {
+        this.loading.set(false);
+        this.errorMessage.set('Impossible de charger les pénalités.');
+      },
+    });
   }
 
-  // Methode navigateToReservations: gere la navigation vers l ecran approprie.
-  navigateToReservations() {
-    this.router.navigate(['/my-reservations']);
+  goToDebts() {
+    this.router.navigate(['/debts']);
   }
 
-  // Methode navigateToInvitations: gere la navigation vers l ecran approprie.
-  navigateToInvitations() {
-    this.router.navigate(['/invitations']);
-  }
-
-  // Methode navigateToNotifications: gere la navigation vers l ecran approprie.
-  navigateToNotifications() {
+  goToNotifications() {
     this.router.navigate(['/notifications']);
   }
 
-  // Methode logout: ferme la session utilisateur courante.
-  logout() {
-    this.userService.logout();
-    this.router.navigate(['/login']);
+  goToReservations() {
+    this.router.navigate(['/my-reservations']);
+  }
+
+  formatDate(value: string | null | undefined): string {
+    if (!value) return '—';
+
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) {
+      const [year, month, day] = String(value).split('-');
+      if (year && month && day) {
+        return `${day}/${month}/${year}`;
+      }
+      return String(value);
+    }
+
+    return date.toLocaleDateString('fr-BE', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+    });
+  }
+
+  getRoleLabel(role: string | null | undefined): string {
+    const value = String(role || '').trim();
+
+    if (value === 'AdminGlobal') return 'Administrateur global';
+    if (value === 'AdminClub') return 'Administrateur du site';
+
+    return 'Membre';
   }
 }

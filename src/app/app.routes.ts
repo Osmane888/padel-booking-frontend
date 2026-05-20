@@ -22,6 +22,7 @@ import { NotificationsPage } from './features/matches/notifications-page/notific
 import { AdminMembersPage } from './features/admin/admin-members-page/admin-members-page';
 import { AdminSiteMembersPage } from './features/admin/admin-site-members-page/admin-site-members-page';
 import { roleGuard } from './core/guards/role.guard';
+import { DebtsPage } from './features/debts/debts-page/debts-page';
 
 export const routes: Routes = [
   { path: '', redirectTo: 'home', pathMatch: 'full' },
@@ -43,6 +44,7 @@ export const routes: Routes = [
   { path: 'my-reservations', component: MyReservationsPage, canActivate: [authGuard] },
   { path: 'invitations', component: InvitationsPage, canActivate: [authGuard] },
   { path: 'notifications', component: NotificationsPage, canActivate: [authGuard] },
+  { path: 'debts', component: DebtsPage, canActivate: [authGuard] },
 
   { path: 'admin-site', component: AdminSiteDashboardPage, canActivate: [authGuard, roleGuard(['AdminClub'])] },
   { path: 'admin-global', component: AdminGlobalDashboardPage, canActivate: [authGuard, roleGuard(['AdminGlobal'])] },

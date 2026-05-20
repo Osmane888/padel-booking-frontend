@@ -1,8 +1,6 @@
 import { Component, computed, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { ActivatedRoute, Router } from '@angular/router';
-import { ReservationService } from '../../../core/services/reservation-service';
-import { UserService } from '../../../core/services/user-service';
 import { formatDisplayDate } from '../../../core/utils/date.utils';
 
 type MatchVisibility = 'PUBLIC' | 'PRIVATE';
@@ -16,10 +14,6 @@ type MatchVisibility = 'PUBLIC' | 'PRIVATE';
 export class PaymentSuccessPage {
   private route = inject(ActivatedRoute);
   private router = inject(Router);
-  private reservationService = inject(ReservationService);
-  private userService = inject(UserService);
-
-  currentUser = this.userService.currentUser;
 
   clubName = signal<string>('—');
   courtName = signal<string>('—');
@@ -31,26 +25,20 @@ export class PaymentSuccessPage {
 
   date = signal<string>('');
   siteName = signal<string>('');
-  organizerMatricule = signal<string>('');
 
   visibility = signal<MatchVisibility>('PUBLIC');
+
   invitedMatricules = signal<string[]>([]);
   invitedEmails = signal<string[]>([]);
 
   paymentMode = signal<string>('CREATE_MATCH');
   matchId = signal<string>('');
-  matchParticipantId = signal<number>(0);
 
   errorMessage = signal('');
-  private hasProcessedReservation = signal(false);
 
   reference = computed(() => {
     const time = this.time() || '—';
     return `PADEL-${time.replace(':', '')}-${Math.floor(Math.random() * 9000 + 1000)}`;
-  });
-
-  backendMatchId = computed<number | null>(() => {
-    return this.toBackendMatchId(this.matchId());
   });
 
   constructor() {
@@ -65,7 +53,6 @@ export class PaymentSuccessPage {
 
       this.date.set(params.get('date') ?? '');
       this.siteName.set(params.get('siteName') ?? '');
-      this.organizerMatricule.set(params.get('organizerMatricule') ?? '');
 
       const visibility = (params.get('visibility') ?? 'PUBLIC').toUpperCase();
       this.visibility.set(visibility === 'PRIVATE' ? 'PRIVATE' : 'PUBLIC');
@@ -84,132 +71,7 @@ export class PaymentSuccessPage {
 
       this.paymentMode.set(params.get('mode') ?? 'CREATE_MATCH');
       this.matchId.set(params.get('matchId') ?? '');
-      this.matchParticipantId.set(Number(params.get('matchParticipantId') ?? 0));
-
-      this.processReservationOnce();
     });
-  }
-
-  private processReservationOnce() {
-    if (this.hasProcessedReservation()) return;
-
-    const user = this.currentUser();
-    if (!user) {
-      this.router.navigate(['/login'], { replaceUrl: true });
-      return;
-    }
-
-    try {
-      if (this.paymentMode() === 'JOIN_PUBLIC' || this.paymentMode() === 'JOIN_PRIVATE_INVITE') {
-        const backendMatchId = this.backendMatchId();
-
-        if (!backendMatchId) {
-          this.errorMessage.set('Match introuvable pour le paiement.');
-          return;
-        }
-
-        const alreadyExists = this.reservationService
-          .listByUser(user.matricule)
-          .some(reservation => this.extractBackendMatchId(reservation) === backendMatchId);
-
-        if (!alreadyExists) {
-          this.reservationService.add({
-            currentUserMatricule: user.matricule,
-            organizerMatricule: this.organizerMatricule() || user.matricule,
-            clubName: this.clubName(),
-            courtName: this.courtName(),
-            time: this.time(),
-            date: this.date(),
-            siteName: this.siteName(),
-            total: Number(this.total()) || 0,
-            visibility: this.visibility(),
-            invitedMatricules: [],
-            invitedEmails: [],
-            acceptedEmails: [],
-            players: [
-              {
-                matricule: user.matricule,
-                paid: true,
-                joinedAt: new Date().toISOString(),
-              },
-            ],
-            matchId: String(backendMatchId),
-            backendMatchId,
-            skipConflictCheck: true,
-          } as any);
-        }
-
-        this.hasProcessedReservation.set(true);
-        return;
-      }
-
-      if (this.clubName() === '—' || this.courtName() === '—' || this.time() === '—') {
-        this.errorMessage.set('Données de réservation invalides.');
-        return;
-      }
-
-      const backendMatchId = this.backendMatchId();
-
-      this.reservationService.add({
-        currentUserMatricule: user.matricule,
-        organizerMatricule: this.organizerMatricule() || user.matricule,
-        clubName: this.clubName(),
-        courtName: this.courtName(),
-        time: this.time(),
-        date: this.date(),
-        siteName: this.siteName(),
-        total: Number(this.baseTotal()) || 0,
-        visibility: this.visibility(),
-        invitedMatricules: this.visibility() === 'PRIVATE' ? this.invitedMatricules() : [],
-        invitedEmails: this.visibility() === 'PRIVATE' ? this.invitedEmails() : [],
-        acceptedEmails: [],
-        players: [
-          {
-            matricule: user.matricule,
-            paid: true,
-            joinedAt: new Date().toISOString(),
-          },
-        ],
-        matchId: backendMatchId ? String(backendMatchId) : null,
-        backendMatchId,
-      } as any);
-
-      if (this.outstandingDebt() > 0) {
-        const reservations = this.reservationService
-          .list()
-          .filter(match =>
-            (match.organizerMatricule || '').trim() === (user.matricule || '').trim()
-          )
-          .filter(match => (Number((match as any).organizerDebtAmount) || 0) > 0);
-
-        reservations.forEach(match => {
-          this.reservationService.clearOrganizerDebtForMatch(match.id);
-        });
-      }
-
-      this.hasProcessedReservation.set(true);
-    } catch (error: any) {
-      this.errorMessage.set(error?.message ?? 'Erreur lors de la validation du paiement.');
-    }
-  }
-
-  private toBackendMatchId(value: unknown): number | null {
-    const raw = String(value ?? '').trim();
-    if (!raw) return null;
-
-    const parsed = Number(raw);
-    if (!Number.isInteger(parsed) || parsed <= 0) {
-      return null;
-    }
-
-    return parsed;
-  }
-
-  private extractBackendMatchId(reservation: any): number | null {
-    const direct = this.toBackendMatchId(reservation?.backendMatchId);
-    if (direct) return direct;
-
-    return this.toBackendMatchId(reservation?.matchId);
   }
 
   formatDisplayDate(date: string | undefined | null): string {

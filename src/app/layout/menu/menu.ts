@@ -34,6 +34,7 @@ export class Menu {
     register: '/register',
     profile: '/user',
     notifications: '/notifications',
+    debts: '/debts',
     adminGlobal: '/admin-global',
     adminSite: '/admin-site',
     publicMatches: '/matches-publics',

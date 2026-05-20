@@ -49,6 +49,7 @@ export interface JoinPublicMatchResponseDTO {
 }
 
 export interface MatchDetailParticipantResponseDTO {
+  matchParticipantId: number | null;
   memberId: number | null;
   matricule: string | null;
   fullName: string | null;

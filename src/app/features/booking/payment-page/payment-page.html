@@ -52,15 +52,30 @@
             <div class="field-value">{{ time() }}</div>
           </div>
 
-          <div class="sub-card" *ngIf="outstandingDebt() > 0">
-            <div class="field-label">Solde précédent</div>
-            <div class="field-value text-red-600">€{{ outstandingDebt() }}</div>
+          <div class="sub-card" *ngIf="matchId()">
+            <div class="field-label">Match</div>
+            <div class="field-value">#{{ matchId() }}</div>
           </div>
 
           <div class="rounded-2xl bg-emerald-50 p-4">
             <div class="field-label text-emerald-700">Montant à payer</div>
             <div class="mt-1 text-xl font-extrabold text-emerald-700">€{{ total() }}</div>
           </div>
+        </div>
+
+        <div
+          *ngIf="paymentMode() === 'CREATE_MATCH' && hasOpenOrganizerDebt()"
+          class="mt-5 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
+          <div class="font-semibold">Dette organisateur détectée</div>
+          <div class="mt-1">
+            Tu as encore €{{ openOrganizerDebtAmount() }} à régler avant de créer un nouveau match.
+          </div>
+          <button
+            type="button"
+            (click)="goToDebts()"
+            class="secondary-button mt-3">
+            Aller vers mes dettes
+          </button>
         </div>
       </div>
 
