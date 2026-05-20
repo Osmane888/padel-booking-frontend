@@ -1,20 +1,18 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { SiteDatePickerComponent } from './site-date-picker';
 
-import { SiteDatePicker } from './site-date-picker';
-
-describe('SiteDatePicker', () => {
-  let component: SiteDatePicker;
-  let fixture: ComponentFixture<SiteDatePicker>;
+describe('SiteDatePickerComponent', () => {
+  let component: SiteDatePickerComponent;
+  let fixture: ComponentFixture<SiteDatePickerComponent>;
 
   beforeEach(async () => {
     await TestBed.configureTestingModule({
-      imports: [SiteDatePicker]
-    })
-    .compileComponents();
+      imports: [SiteDatePickerComponent],
+    }).compileComponents();
 
-    fixture = TestBed.createComponent(SiteDatePicker);
+    fixture = TestBed.createComponent(SiteDatePickerComponent);
     component = fixture.componentInstance;
-    await fixture.whenStable();
+    fixture.detectChanges();
   });
 
   it('should create', () => {
