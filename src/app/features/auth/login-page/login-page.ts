@@ -20,6 +20,7 @@ export class LoginPage {
 
   loginForm = this.formBuilder.nonNullable.group({
     matricule: ['', [Validators.required, Validators.minLength(2)]],
+    password: ['', [Validators.required, Validators.minLength(2)]],
   });
 
   submitLogin() {
@@ -31,15 +32,16 @@ export class LoginPage {
     }
 
     const matricule = this.loginForm.getRawValue().matricule.trim();
+    const password = this.loginForm.getRawValue().password;
 
-    if (!matricule) {
-      this.errorMessage.set('Le matricule est obligatoire.');
+    if (!matricule || !password) {
+      this.errorMessage.set('Le matricule et le mot de passe sont obligatoires.');
       return;
     }
 
     this.isSubmitting.set(true);
 
-    this.userService.loginByMatricule(matricule).subscribe({
+    this.userService.loginByMatricule(matricule, password).subscribe({
       next: (user) => {
         this.isSubmitting.set(false);
 

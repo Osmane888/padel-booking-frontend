@@ -19,6 +19,7 @@ export class RegisterPage {
   private clubService = inject(ClubService);
 
   errorMessage = signal('');
+  successMessage = signal('');
   submitted = signal(false);
   isSubmitting = signal(false);
 
@@ -28,7 +29,8 @@ export class RegisterPage {
     firstName: ['', [Validators.required, Validators.minLength(2)]],
     lastName: ['', [Validators.required, Validators.minLength(2)]],
     email: ['', [Validators.required, Validators.email]],
-    phone: ['', [Validators.required, Validators.pattern(/^\+?[0-9 ]{8,15}$/)]],
+    password: ['', [Validators.required, Validators.minLength(4)]],
+    phone: ['', [Validators.pattern(/^\+?[0-9 ]{8,15}$/)]],
     city: ['Bruxelles', [Validators.required]],
     level: ['Débutant', [Validators.required]],
     memberType: ['FREE' as MemberType, [Validators.required]],
@@ -42,6 +44,7 @@ export class RegisterPage {
   submit() {
     this.submitted.set(true);
     this.errorMessage.set('');
+    this.successMessage.set('');
 
     const memberType = this.form.controls.memberType.value;
     const rawSiteId = this.form.controls.siteId.value;
@@ -62,6 +65,7 @@ export class RegisterPage {
       firstName: this.form.controls.firstName.value.trim(),
       lastName: this.form.controls.lastName.value.trim(),
       email: this.form.controls.email.value.trim().toLowerCase(),
+      password: this.form.controls.password.value,
       phone: this.form.controls.phone.value.trim(),
       city: this.form.controls.city.value.trim(),
       level: this.form.controls.level.value.trim(),
@@ -74,15 +78,17 @@ export class RegisterPage {
       active: true,
       bookingBlockedUntil: undefined,
     }).subscribe({
-      next: (user) => {
+      next: (response) => {
         this.isSubmitting.set(false);
 
-        if (!user) {
+        if (!response) {
           this.errorMessage.set('Erreur lors de l’inscription.');
           return;
         }
 
-        this.router.navigate(['/user']);
+        this.successMessage.set(`${response.message} Ton matricule de connexion est : ${response.matricule}`);
+        this.form.reset();
+        this.submitted.set(false);
       },
       error: (error) => {
         this.isSubmitting.set(false);

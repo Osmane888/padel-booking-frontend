@@ -21,7 +21,15 @@
       {{ errorMessage() }}
     </div>
 
-    <div class="section-card-plain mt-8">
+    <div *ngIf="successMessage()" class="status-success mt-6 rounded-2xl bg-emerald-50 p-4 text-emerald-800 border border-emerald-200">
+      <div class="font-bold mb-1">Inscription réussie ! 🎉</div>
+      {{ successMessage() }}
+      <div class="mt-4">
+        <a routerLink="/login" class="primary-button-lg inline-block text-center">Aller à la page de connexion</a>
+      </div>
+    </div>
+
+    <div class="section-card-plain mt-8" *ngIf="!successMessage()">
       <form [formGroup]="form" (ngSubmit)="submit()" class="grid gap-4 md:grid-cols-2">
 
         <div>
@@ -36,7 +44,12 @@
 
         <div>
           <label class="mb-2 block text-sm font-semibold text-gray-700">Email</label>
-          <input formControlName="email" class="input-field-lg" />
+          <input formControlName="email" type="email" class="input-field-lg" />
+        </div>
+
+        <div>
+          <label class="mb-2 block text-sm font-semibold text-gray-700">Mot de passe</label>
+          <input formControlName="password" type="password" class="input-field-lg" />
         </div>
 
         <div>

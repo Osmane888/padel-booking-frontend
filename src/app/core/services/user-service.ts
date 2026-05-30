@@ -2,12 +2,14 @@ import { Injectable, inject, signal } from '@angular/core';
 import { Observable, of } from 'rxjs';
 import { map, tap } from 'rxjs/operators';
 import { MemberApiService, BackendCreateMemberRequestDTO, BackendMemberResponseDTO } from './member-api.service';
+import { AuthApiService } from './auth-api.service';
 import { MemberType, User, UserRole } from '../../models/user.model';
 
 const CURRENT_USER_STORAGE_KEY = 'pb_current_user';
 const CURRENT_USER_MATRICULE_STORAGE_KEY = 'pb_current_user_matricule';
 
 type RegisterPayload = Omit<User, 'id' | 'matricule' | 'role' | 'createdAt'> & {
+  password?: string;
   memberType: MemberType;
   role?: UserRole;
 };
@@ -15,6 +17,7 @@ type RegisterPayload = Omit<User, 'id' | 'matricule' | 'role' | 'createdAt'> & {
 @Injectable({ providedIn: 'root' })
 export class UserService {
   private memberApiService = inject(MemberApiService);
+  private authApiService = inject(AuthApiService);
 
   private usersState = signal<User[]>([]);
   currentUser = signal<User | null>(null);
@@ -40,7 +43,7 @@ export class UserService {
     });
   }
 
-  register(payload: RegisterPayload): Observable<User | null> {
+  register(payload: RegisterPayload): Observable<{ message: string, matricule: string } | null> {
     const normalizedEmail = String(payload.email || '').trim().toLowerCase();
 
     if (!normalizedEmail) {
@@ -51,38 +54,22 @@ export class UserService {
       throw new Error('Le site est obligatoire pour un membre SITE.');
     }
 
-    const request: BackendCreateMemberRequestDTO = {
-      matricule: null,
+    const request = {
       firstName: String(payload.firstName || '').trim(),
       lastName: String(payload.lastName || '').trim(),
       email: normalizedEmail,
+      password: payload.password || '',
       phone: this.nullIfBlank(payload.phone),
       city: this.nullIfBlank(payload.city),
       level: this.nullIfBlank(payload.level),
       memberType: payload.memberType,
-      role: this.mapFrontendRoleToBackend(payload.role ?? 'User'),
       siteId: payload.siteId ?? null,
-      active: payload.active ?? true,
     };
 
-    return this.memberApiService.createMember(request).pipe(
-      map(result => (result ? this.mapBackendUser(result) : null)),
-      tap(user => {
-        if (!user) return;
-
-        this.usersState.update(users => {
-          const next = [...users.filter(item => item.matricule !== user.matricule), user];
-          return next.sort((a, b) =>
-            `${a.lastName} ${a.firstName}`.localeCompare(`${b.lastName} ${b.firstName}`)
-          );
-        });
-
-        this.persistCurrentUser(user);
-      })
-    );
+    return this.authApiService.register(request as any);
   }
 
-  createUser(payload: RegisterPayload): Observable<User | null> {
+  createUser(payload: RegisterPayload): Observable<{ message: string, matricule: string } | null> {
     return this.register(payload);
   }
 
@@ -113,12 +100,11 @@ export class UserService {
     return of(null);
   }
 
-  loginByMatricule(matricule: string): Observable<User | null> {
+  loginByMatricule(matricule: string, password?: string): Observable<User | null> {
     const normalizedMatricule = String(matricule || '').trim().toUpperCase();
-    if (!normalizedMatricule) return of(null);
+    if (!normalizedMatricule || !password) return of(null);
 
-    return this.memberApiService.getMemberByMatricule(normalizedMatricule).pipe(
-      map(result => (result ? this.mapBackendUser(result) : null)),
+    return this.authApiService.loginByMatricule(normalizedMatricule, password).pipe(
       tap(user => {
         if (!user) return;
 
@@ -137,12 +123,13 @@ export class UserService {
   logout(): void {
     localStorage.removeItem(CURRENT_USER_STORAGE_KEY);
     localStorage.removeItem(CURRENT_USER_MATRICULE_STORAGE_KEY);
+    localStorage.removeItem('jwt_token');
     this.currentUser.set(null);
   }
 
   /**
    * On garde la méthode pour éviter la casse,
-   * mais maintenant elle ne crée plus d’admins locaux.
+   * mais maintenant, elle ne crée plus d’admins locaux.
    */
   seedAdmins(): void {
     // no-op : les admins doivent venir de la DB
@@ -253,23 +240,18 @@ export class UserService {
   }
 
   private restoreCurrentUserFromStorage(): void {
-    const matricule = localStorage.getItem(CURRENT_USER_MATRICULE_STORAGE_KEY);
-    if (!matricule) {
-      const raw = localStorage.getItem(CURRENT_USER_STORAGE_KEY);
-      if (!raw) return;
-
+    const user = localStorage.getItem(CURRENT_USER_STORAGE_KEY);
+    const token = localStorage.getItem('jwt_token')
+    if (user && token) {
       try {
-        const parsed = JSON.parse(raw) as User;
-        if (parsed?.matricule) {
-          this.loginByMatricule(parsed.matricule).subscribe();
-        }
+        const parsed = JSON.parse(user) as User;
+        this.currentUser.set(parsed);
       } catch {
-        // rien
+        this.logout();
       }
-      return;
+    } else {
+      this.logout();
     }
-
-    this.loginByMatricule(matricule).subscribe();
   }
 
   private mapBackendUser(dto: BackendMemberResponseDTO): User {

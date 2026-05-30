@@ -38,6 +38,23 @@
           </div>
         </div>
 
+        <div>
+          <label class="mb-2 block text-sm font-semibold text-gray-700">
+            Mot de passe
+          </label>
+          <input
+            type="password"
+            formControlName="password"
+            class="input-field-lg"
+            placeholder="Ton mot de passe secret" />
+
+          <div
+            *ngIf="loginForm.controls.password.touched && loginForm.controls.password.invalid"
+            class="mt-2 text-sm text-red-600">
+            Le mot de passe est obligatoire.
+          </div>
+        </div>
+
         <button
           type="submit"
           class="primary-button-lg w-full"
