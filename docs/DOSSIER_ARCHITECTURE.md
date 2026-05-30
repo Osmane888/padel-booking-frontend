@@ -1062,7 +1062,6 @@ Le backend est organisé en couches afin de séparer les responsabilités entre 
 
 Certaines améliorations pourraient être ajoutées dans une version future :
 
-- ajout d’une authentification complète avec JWT ;
 - gestion plus avancée des permissions ;
 - interface d’administration plus complète ;
 
